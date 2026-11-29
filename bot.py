@@ -1533,7 +1533,8 @@ def other(m):
                 if str(m.from_user.id) in MUTED_CHAT:
                     bot.reply_to(m, "🔇 انت متكتم من الشات العام", reply_markup=public_keyboard()); return
                 now_spam = time.time(); SPAM_TRACK.setdefault(str(m.from_user.id), []).append(now_spam)
-                SPAM_TRACK[str(m.from_user.id)] =```python
+                
+                
                 SPAM_TRACK[str(m.from_user.id)] = [t for t in SPAM_TRACK[str(m.from_user.id)] if now_spam - t < 30]
                 if len(SPAM_TRACK[str(m.from_user.id)]) > 5:
                     MUTED_CHAT.add(str(m.from_user.id)); bot.reply_to(m, "🔇 اتكتمت تلقائي عشان بتبعت كتير", reply_markup=public_keyboard()); return
