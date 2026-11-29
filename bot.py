@@ -6,14 +6,10 @@ import yt_dlp
 from urllib.parse import unquote
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-# هنا التعديل: بيقرا من TOKEN_BOT
 TOKEN = os.environ.get("TOKEN_BOT", "").strip()
-# لو ملقاش TOKEN_BOT يجرب TOKEN العادي كمان
 if not TOKEN:
     TOKEN = os.environ.get("TOKEN", "").strip()
-
 if not TOKEN:
-    print("❌ ERROR: TOKEN_BOT مش موجود في Render Environment")
     raise SystemExit("حط TOKEN_BOT في Render")
 
 bot = telebot.TeleBot(TOKEN)
@@ -29,11 +25,13 @@ banned = set()
 if os.path.exists(BANNED_FILE):
     with open(BANNED_FILE, "r") as f:
         banned = set(line.strip() for line in f if line.strip())
+    print(f"Loaded banned: {banned}")
 
 def save_banned():
     with open(BANNED_FILE, "w") as f:
         for uid in banned:
             f.write(str(uid) + "\n")
+    print(f"Saved banned: {banned}")
 
 BANNED_MSG = "🚫 **انت محظور من البوت**\n\nالسبب: طلعت من القناة\nالحظر للأبد\nكلم الدعم: @TRAN_5"
 
@@ -48,7 +46,8 @@ def is_subscribed(user_id):
     try:
         member = bot.get_chat_member(CHANNEL, user_id)
         return member.status in ['member', 'administrator', 'creator']
-    except:
+    except Exception as e:
+        print(f"is_subscribed error for {user_id}: {e}")
         return False
 
 def sub_keyboard():
@@ -93,22 +92,42 @@ def fix_url(text):
     except: pass
     return url.strip()
 
+# ===== ده اللي بيحظر اللي يطلع =====
 @bot.chat_member_handler()
-def on_leave(update):
+def on_chat_member(update):
+    print(f"CHAT_MEMBER EVENT: chat={update.chat.id} user={update.new_chat_member.user.id} old={update.old_chat_member.status} new={update.new_chat_member.status} username={update.chat.username}")
     try:
-        if update.chat.username == "yuoe80":
-            old = update.old_chat_member.status
-            new = update.new_chat_member.status
-            user_id = str(update.new_chat_member.user.id)
-            if old in ['member', 'administrator'] and new in ['left', 'kicked']:
-                banned.add(user_id)
-                save_banned()
-                try: bot.send_message(int(user_id), BANNED_MSG, reply_markup=banned_keyboard(), parse_mode="Markdown")
-                except: pass
-    except: pass
+        chat_username = getattr(update.chat, 'username', '')
+        # اقبل اي قناة فيها yuoe80 او ايدي القناة
+        if chat_username and chat_username != "yuoe80":
+            print(f"تجاهل قناة تانية: {chat_username}")
+            return
+        old = update.old_chat_member.status
+        new = update.new_chat_member.status
+        user_id = str(update.new_chat_member.user.id)
+        user_name = update.new_chat_member.user.username
+        if user_name == OWNER:
+            print("ده الأونر، مش هحظره")
+            return
+        if old in ['member', 'administrator', 'creator'] and new in ['left', 'kicked']:
+            banned.add(user_id)
+            save_banned()
+            print(f"🚫 حظرت {user_id} عشان طلع من القناة")
+            try:
+                bot.send_message(int(user_id), BANNED_MSG, reply_markup=banned_keyboard(), parse_mode="Markdown")
+            except Exception as e:
+                print(f"مش عارف ابعت رسالة حظر: {e}")
+    except Exception as e:
+        print("chat_member error:", e)
+
+# ده احتياطي لنفس الحدث
+@bot.my_chat_member_handler()
+def on_my_chat_member(update):
+    print(f"MY_CHAT_MEMBER EVENT: {update}")
 
 @bot.message_handler(commands=['start'])
 def start(m):
+    print(f"START from {m.from_user.id} @{m.from_user.username} banned={str(m.from_user.id) in banned}")
     if BOT_OFF and not is_owner(m):
         bot.reply_to(m, "🔴 البوت مطفي دلوقتي")
         return
@@ -135,18 +154,16 @@ def callbacks(c):
     uid = str(c.from_user.id)
     chat_id = c.message.chat.id
     msg_id = c.message.message_id
-
     if data == "check_sub":
         if uid in banned:
             bot.send_message(chat_id, BANNED_MSG, reply_markup=banned_keyboard(), parse_mode="Markdown")
             return
         if is_subscribed(c.from_user.id):
-            bot.edit_message_text("✅ **تم التحقق، انت اشتركت**\n\nدلوقتي ابعت لينك أي فيديو وانا احملهولك 🔥\n\nتيك توك - انستا - يوتيوب - فيس - تويتر", chat_id, msg_id, reply_markup=main_keyboard(c.from_user.username == OWNER), parse_mode="Markdown")
+            bot.edit_message_text("✅ **تم التحقق، انت اشتركت**\n\nدلوقتي ابعت لينك أي فيديو وانا احملهولك 🔥", chat_id, msg_id, reply_markup=main_keyboard(c.from_user.username == OWNER), parse_mode="Markdown")
         else:
             bot.answer_callback_query(c.id, "❌ انت لسه مشتركتش! اشترك الأول وبعدين دوس تحقق", show_alert=True)
             bot.send_message(chat_id, "❌ **لسه مشتركتش في القناة**\n\nدوس على الزرار الأول واشترك، وبعدين دوس تحقق 👇", reply_markup=sub_keyboard(), parse_mode="Markdown")
         return
-
     if data == "how":
         bot.edit_message_text("📥 **ازاي تحمل؟**\n\n1- انسخ لينك الفيديو\n2- ابعته هنا\n3- استنى وهيوصلك", chat_id, msg_id, reply_markup=main_keyboard(c.from_user.username == OWNER), parse_mode="Markdown")
         return
@@ -274,7 +291,7 @@ def other(m):
     bot.reply_to(m, "ابعت لينك فيديو بس 🔗", reply_markup=main_keyboard(is_owner(m)))
 
 def run_bot():
-    bot.infinity_polling()
+    bot.infinity_polling(allowed_updates=["message", "callback_query", "chat_member", "my_chat_member"])
 
 Thread(target=run_bot).start()
 
