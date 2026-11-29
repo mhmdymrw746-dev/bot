@@ -1,8 +1,3 @@
-# ============================================================
-# BOT.PY - البوت الكامل
-# 1 - تحميل | 2 - حفر | 3 - نقاط | 4 - متجر | 5 - العاب
-# 6 - شات عام | 7 - بلاغات | 8 - لوحة اونر
-# ============================================================
 import os, re, requests, time, json, datetime, random, subprocess, math, traceback, urllib.parse, base64
 import telebot
 from flask import Flask
@@ -39,7 +34,6 @@ STATS_FILE = "stats.json"
 REPORTS_FILE = "reports.json"
 BANNED_FILE = "banned.txt"
 
-# ==================== ادوات الملفات ====================
 def load_json(path, default):
     if os.path.exists(path):
         try:
@@ -166,7 +160,6 @@ COUPONS = {"ADY100": 100, "VIP2026": 500, "FOX50": 50, "WELCOME": 20}
 def get_leaderboard():
     return sorted(points.items(), key=lambda x: x[1].get("total_earned", 0), reverse=True)[:10]
 
-# ==================== فك تشفير اللينكات ====================
 def try_decode_base64(text):
     text = re.sub(r'\s+', '', text.strip())
     try:
@@ -225,7 +218,6 @@ def fix_url(text):
         pass
     return url.strip()
 
-# ==================== الكيبوردات ====================
 def back_main():
     kb = InlineKeyboardMarkup()
     kb.add(InlineKeyboardButton("🔙 القايمة الرئيسية", callback_data="back_main"))
@@ -398,7 +390,6 @@ def report_action_keyboard(rid):
 
 SITES = {"dl_tiktok": {"name": "تيك توك", "domains": ["tiktok.com", "vm.tiktok", "vt.tiktok"]}, "dl_instagram": {"name": "انستجرام", "domains": ["instagram.com", "instagr.am"]}, "dl_youtube": {"name": "يوتيوب", "domains": ["youtube.com", "youtu.be"]}, "dl_facebook": {"name": "فيسبوك", "domains": ["facebook.com", "fb.watch", "fb.gg"]}, "dl_twitter": {"name": "تويتر / X", "domains": ["twitter.com", "x.com", "t.co"]}, "dl_other": {"name": "موقع تاني", "domains": []}, "dl_encrypted": {"name": "لينك مشفر", "domains": []}}
 
-# ==================== الحفر والتحميل ====================
 def clean_decorated_name(name):
     name = name.replace(":", "").replace("'", "").replace('"', "").replace("\\", "").replace("\n", " ")
     if len(name) > 25:
@@ -517,7 +508,6 @@ def do_download(m, url, site_name="", use_4k=False):
         os.remove(filename)
         bot.delete_message(chat_id, status_msg.message_id)
         bump_stat("downloads")
-        # مهام اليوم
         today = datetime.datetime.now().strftime("%Y-%m-%d")
         k = f"{m.from_user.id}_{today}"
         if k not in tasks_done:
@@ -533,7 +523,6 @@ def do_download(m, url, site_name="", use_4k=False):
         except:
             pass
 
-# ==================== عقاب البلاغات ====================
 def punish_user(target_id, reason):
     target_id = str(target_id)
     if target_id not in points:
@@ -552,7 +541,6 @@ def punish_user(target_id, reason):
         pass
     log_to_channel(f"⛔ تم عقاب واحد من البلاغات\n🆔 `{target_id}`\n📝 السبب: {reason}\n💰 نقاطه بقت -500")
 
-# ==================== حظر اللي يطلع من القناة ====================
 BANNED_MSG = "🚫 انت اتحظرت من البوت\n\nعشان طلعت من القناة @yuoe80\nاللي يطلع = حظر للأبد\n\n🔓 فك الحظر: كلم الدعم @TRAN_5"
 WARN_MSG = "⚠️ استنى! انت طلعت من القناة\n\nقدامك 10 ثواني بس ترجع تشترك تاني\nلو مرجعتش هتتحظر للأبد"
 
@@ -684,7 +672,6 @@ def admin_cmd(m):
         return
     bot.reply_to(m, "👑 لوحة الاونر", reply_markup=owner_keyboard())
 
-# ==================== CALLBACKS ====================
 @bot.callback_query_handler(func=lambda c: True)
 def callbacks(c):
     global BOT_OFF
@@ -694,8 +681,6 @@ def callbacks(c):
         chat_id = c.message.chat.id
         msg_id = c.message.message_id
         now = time.time()
-
-        # ----- بلاغات -----
         if data == "report":
             waiting[c.from_user.id] = "report_id"
             bot.edit_message_text("🚨 بلاغ عن حد بيضايقك\n\nالخطوة 1/3: ابعت ايدي اللي ضايقك\nمثال: 123456789\nلو مش عارف ايديه ابعت يوزره @...\n\n⚠️ البلاغ الكاذب بدون دليل = عقاب ليك", chat_id, msg_id, reply_markup=back_main())
@@ -764,8 +749,6 @@ def callbacks(c):
                 except:
                     bot.send_message(chat_id, txt, reply_markup=kb)
             return
-
-        # ----- عام -----
         if data == "my_balance":
             p = get_points(uid); u = points.get(uid, {}); s = shop_data.get(uid, {})
             txt = f"💰 رصيدك\n\n💙 الحالي: {p} نقطة\n📊 جمعت: {u.get('total_earned',0)}\n📊 صرفت: {u.get('total_spent',0)}\n\n{get_vip_left(uid)}\n"
@@ -831,8 +814,6 @@ def callbacks(c):
             except:
                 bot.send_message(chat_id, "❌ الشحن بالنجوم مش متفعل\nكلم الاونر @TRAN_5", reply_markup=stars_keyboard())
             return
-
-        # ----- متجر -----
         if data == "open_shop":
             p = get_points(uid)
             txt = f"🛒 متجر النقاط\n\n💰 رصيدك: {p} نقطة\n{get_vip_left(uid)}\n\n👑 VIP: الحفر بـ 50 بدل 100\n🎨 اسطوري: ستايل خامس فخم\n🚫 بدون لوجو: اسمك بس\n✖️2 مضاعف: هديتك تتضاعف\n📺 4K: تحميل بجودة عالية\n🎵 حفر + اغنية\n👑 اسم ذهبي\n📦 باكدج 3 حفرات\n\nاختار 👇"
@@ -926,8 +907,6 @@ def callbacks(c):
         if data == "shop_gift":
             waiting[c.from_user.id] = "shop_gift"; kb = InlineKeyboardMarkup(); kb.add(InlineKeyboardButton("❌ الغاء", callback_data="open_shop"))
             bot.edit_message_text("🎁 ابعت هدية لصاحبك\n\nابعت ايدي صاحبك\nهيوصله 100 نقطة من رصيدك", chat_id, msg_id, reply_markup=kb); return
-
-        # ----- شات عام -----
         if data == "public_chat":
             bot.edit_message_text(format_public(), chat_id, msg_id, reply_markup=public_keyboard()); return
         if data == "public_send":
@@ -944,8 +923,6 @@ def callbacks(c):
                 online[m.get("user_id")] = m.get("name")
             txt = f"👥 اونلاين دلوقتي: {len(online)}\n\n" + "\n".join([f"🟢 {n}" for n in online.values()]) if online else "مفيش حد اونلاين"
             bot.edit_message_text(txt, chat_id, msg_id, reply_markup=public_keyboard()); return
-
-        # ----- العاب وهدايا -----
         if data == "wheel":
             u = points.get(uid, {}); last = u.get("wheel", 0)
             if now - last < 6*3600:
@@ -1137,8 +1114,6 @@ def callbacks(c):
             waiting[c.from_user.id] = "voice_to_text"; bot.edit_message_text("🎙️ صوت لنص\n\nابعت فويس وهحولهولك لنص", chat_id, msg_id, reply_markup=back_main()); return
         if data == "user_info":
             waiting[c.from_user.id] = "user_info"; bot.edit_message_text("🔍 معلومات يوزر\n\nابعت يوزر اي حد زي @TRAN_5", chat_id, msg_id, reply_markup=back_main()); return
-
-        # ----- تحميل وحفر -----
         if data == "open_engrave":
             cost = engrave_cost(uid); p = get_points(uid); pack = shop_data.get(uid, {}).get("pack", 0)
             if pack > 0:
@@ -1182,8 +1157,6 @@ def callbacks(c):
             bot.edit_message_text("📖 ازاي تستخدم البوت؟\n\n📥 تحميل: دوس تحميل > اختار الموقع > ابعت اللينك\n🔓 مشفر: دوس تحميل > لينك مشفر > ابعت الكود\n✨ حفر: دوس حفر > اختار ستايل > ابعت الفيديو > اكتب اسمك\n🎁 نقاط: هدية يومية +5 / اسبوعية +35\n⭐ شحن: من 1 لـ 100 نجمة\n🛒 متجر: VIP وستايلات\n📢 شات عام: اتكلم مع كل الناس\n🚨 بلاغ: لو حد ضايقك بلغ عنه بدليل وهيتعاقب -500", chat_id, msg_id, reply_markup=main_keyboard(c.from_user.username == OWNER)); return
         if data == "back_main":
             waiting.pop(c.from_user.id, None); p = get_points(uid); bot.edit_message_text(f"اهلا بيك 💙🔥\nبوت تنزيل الفيديوهات + حفر اسمك\n\n💰 رصيدك: {p} نقطة", chat_id, msg_id, reply_markup=main_keyboard(c.from_user.username == OWNER)); return
-
-        # ----- اونر -----
         if data == "owner_panel":
             if c.from_user.username != OWNER:
                 bot.answer_callback_query(c.id, "مش ليك", show_alert=True); return
@@ -1282,12 +1255,10 @@ def callbacks(c):
     except Exception as e:
         print(f"callback error: {e} {traceback.format_exc()}")
 
-# ==================== استقبال فيديو / صورة ====================
 @bot.message_handler(content_types=['photo', 'video', 'document', 'voice', 'audio'])
 def handle_video(m):
     try:
         uid = str(m.from_user.id)
-        # دليل البلاغ - صورة / فيديو
         if m.from_user.id in waiting and waiting[m.from_user.id] == "report_proof":
             waiting.pop(m.from_user.id, None)
             target = waiting.pop(f"rep_target_{m.from_user.id}", "")
@@ -1359,7 +1330,6 @@ def handle_video(m):
     except Exception as e:
         print(f"video error: {e}")
 
-# ==================== تحميل من لينك مباشر ====================
 @bot.message_handler(func=lambda m: m.text and (len(m.text.strip()) > 15 and ("http" in m.text or "tiktok" in m.text or "instagram" in m.text or "youtu" in m.text or "facebook" in m.text or "fb.watch" in m.text or "bit.ly" in m.text or "t.co" in m.text or "tinyurl" in m.text or re.match(r'^[A-Za-z0-9+/=_-]{20,}$', m.text.strip()) or re.match(r'^[0-9a-fA-F]{20,}$', m.text.strip()))))
 def download(m):
     try:
@@ -1390,13 +1360,11 @@ def download(m):
     except Exception as e:
         print(f"download error: {e}")
 
-# ==================== باقي الرسايل النصية ====================
 @bot.message_handler(func=lambda m: True)
 def other(m):
     try:
         if m.from_user.id in waiting:
             w = waiting[m.from_user.id]
-            # بلاغات - 3 خطوات
             if w == "report_id":
                 waiting[m.from_user.id] = "report_reason"
                 raw = (m.text or "").strip().replace("@", "")
@@ -1495,7 +1463,6 @@ def other(m):
                         if os.path.exists(p):
                             os.remove(p)
                     bot.delete_message(m.chat.id, msg.message_id); bump_stat("engraves")
-                    # مهام اليوم - حفر
                     today = datetime.datetime.now().strftime("%Y-%m-%d"); k = f"{m.from_user.id}_{today}"
                     if k not in tasks_done:
                         tasks_done[k] = {"download": False, "engrave": False, "invite": False, "wheel": False}
@@ -1596,9 +1563,6 @@ def other(m):
                     mins = int(re.findall(r'\d+', mins)[0])
                 except:
                     bot.reply_to(m, "❌ اكتب وقت صح"); return
-                bot.reply_to(m,كمل من اللي وقفنا عنده - حط ده بعد آخر سطر وصلتله في `bot.py`، ده باقي الكود ونهايته:
-
-```python
                 bot.reply_to(m, f"⏰ تمام هفكرك بعد {mins} دقيقة: {msg_txt.strip()}", reply_markup=back_main())
                 def do_remind():
                     time.sleep(mins * 60)
@@ -1627,6 +1591,7 @@ def other(m):
                     bot.reply_to(m, f"❌ غلط! الصح هو {correct}", reply_markup=back_main())
                 return
             if w == "translate":
+                waiting.pop(m.from_user.id, None); txt = (m```python
                 waiting.pop(m.from_user.id, None); txt = (m.text or "").strip()
                 try:
                     q = urllib.parse.quote(txt); is_arabic = any('\u0600' <= ch <= '\u06FF' for ch in txt); target = "en" if is_arabic else "ar"; url = f"https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={target}&dt=t&q={q}"; r = requests.get(url, timeout=10).json(); trans = "".join([x[0] for x in r[0]])
