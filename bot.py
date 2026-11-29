@@ -1,367 +1,280 @@
-# ============================================================
-# 👑 BOT: @oday500310bot
-# 👨‍💻 DEV: @TRAN_5 - Adi Amr
-# 📢 CHANNEL: @yuoe80
-# 👑 OWNER: 8188263997
-# ============================================================
-
-# ==================== 1 - المكتبات ====================
-import os, json, asyncio, subprocess, threading, time, glob, re
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, CallbackQueryHandler, ChatMemberHandler, filters, ContextTypes
+import os, re, requests
+import telebot
 from flask import Flask
+from threading import Thread
 import yt_dlp
+from urllib.parse import unquote
+from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-# ==================== 2 - الاعدادات ====================
-TOKEN = os.environ.get("BOT_TOKEN")
-DEV_LINK = "https://t.me/TRAN_5"
-DEV_USERNAME = "@TRAN_5"
-CHANNEL_ID = "@yuoe80"
-CHANNEL_LINK = "https://t.me/yuoe80"
-BOT_LINK = "https://t.me/oday500310bot"
-OWNER_ID = 8188263997
-BOT_ENABLED = True
+TOKEN = os.environ.get("TOKEN")
+bot = telebot.TeleBot(TOKEN)
+app = Flask(__name__)
 
-# ==================== 3 - الحماية العالية ====================
-BANNED_FILE = "banned.json"
-USERS_FILE = "users.json"
-RATE_LIMIT = {}  # منع السبام - كل واحد 1 فيديو كل 10 ثواني
-MAX_FILE_SIZE = 50 * 1024 * 1024  # 50 ميجا اقصى حجم
-BLOCKED_WORDS = ["porn", "xxx", "sex"]
+CHANNEL = "@yuoe80"
+OWNER = "TRAN_5"
+BOT_OFF = False
+waiting = {}
 
-try:
-    with open(BANNED_FILE) as f: BANNED = set(json.load(f))
-except: BANNED = set()
-try:
-    with open(USERS_FILE) as f: KNOWN_USERS = set(json.load(f))
-except: KNOWN_USERS = set()
+BANNED_FILE = "banned.txt"
+banned = set()
+if os.path.exists(BANNED_FILE):
+    with open(BANNED_FILE, "r") as f:
+        banned = set(line.strip() for line in f if line.strip())
 
-def save_json(file, data):
-    with open(file, "w") as f: json.dump(list(data), f)
+def save_banned():
+    with open(BANNED_FILE, "w") as f:
+        for uid in banned:
+            f.write(str(uid) + "\n")
 
-def ban_user(uid):
-    BANNED.add(uid); save_json(BANNED_FILE, BANNED)
+BANNED_MSG = "🚫 **انت محظور من البوت**\n\nالسبب: طلعت من القناة\nالحظر للأبد\nكلم الدعم: @TRAN_5"
 
-def is_spam(user_id):
-    now = time.time()
-    if user_id in RATE_LIMIT and now - RATE_LIMIT[user_id] < 10:
-        return True
-    RATE_LIMIT[user_id] = now
-    return False
+@app.route('/')
+def home():
+    return "Bot is Live"
 
-def is_safe_url(url):
-    if not url.startswith("http"): return False
-    if any(w in url.lower() for w in BLOCKED_WORDS): return False
-    allowed = ["tiktok.com", "vt.tiktok.com", "instagram.com", "youtube.com", "youtu.be", "facebook.com", "fb.watch", "fb.gg", "twitter.com", "x.com", "snapchat.com", "pinterest.com", "reddit.com", "threads.net", "kwai.com", "likee.video"]
-    return any(d in url.lower() for d in allowed)
+def is_owner(m):
+    return m.from_user.username == OWNER
 
-# ==================== 4 - الاشتراك ====================
-async def is_subscribed(context, user_id):
+def is_subscribed(user_id):
     try:
-        m = await context.bot.get_chat_member(chat_id=CHANNEL_ID, user_id=user_id)
-        return m.status in ["member", "administrator", "creator"]
-    except: return False
+        member = bot.get_chat_member(CHANNEL, user_id)
+        return member.status in ['member', 'administrator', 'creator']
+    except:
+        return False
 
-async def log_to_channel(context, user, url, platform):
+# ===== ازرار الاشتراك =====
+def sub_keyboard():
+    kb = InlineKeyboardMarkup()
+    kb.add(InlineKeyboardButton("📢 1- اشترك في القناة الأول", url="https://t.me/yuoe80"))
+    kb.add(InlineKeyboardButton("✅ 2- تحقق اني اشتركت", callback_data="check_sub"))
+    kb.add(InlineKeyboardButton("🆘 الدعم", url="https://t.me/TRAN_5"))
+    return kb
+
+def main_keyboard(is_owner_user=False):
+    kb = InlineKeyboardMarkup()
+    kb.add(InlineKeyboardButton("📢 قناتنا", url="https://t.me/yuoe80"))
+    kb.add(InlineKeyboardButton("🆘 الدعم", url="https://t.me/TRAN_5"))
+    kb.add(InlineKeyboardButton("📥 ازاي احمل؟", callback_data="how"))
+    if is_owner_user:
+        kb.add(InlineKeyboardButton("👑 لوحة الأونر", callback_data="owner_panel"))
+    return kb
+
+def banned_keyboard():
+    kb = InlineKeyboardMarkup()
+    kb.add(InlineKeyboardButton("🆘 كلم الدعم لفك الحظر", url="https://t.me/TRAN_5"))
+    return kb
+
+def owner_keyboard():
+    kb = InlineKeyboardMarkup(row_width=2)
+    kb.add(InlineKeyboardButton("🚫 حظر حد", callback_data="owner_ban"), InlineKeyboardButton("✅ فك حظر", callback_data="owner_unban"))
+    kb.add(InlineKeyboardButton("📋 قايمة المحظورين", callback_data="owner_list"), InlineKeyboardButton("📊 الاحصائيات", callback_data="owner_stats"))
+    if BOT_OFF:
+        kb.add(InlineKeyboardButton("🟢 تشغيل البوت", callback_data="owner_on"))
+    else:
+        kb.add(InlineKeyboardButton("🔴 اطفي البوت", callback_data="owner_off"))
+    kb.add(InlineKeyboardButton("🔙 رجوع", callback_data="back_main"))
+    return kb
+
+def fix_url(text):
+    m = re.search(r'https?://\S+', text)
+    if not m: return text.strip()
+    url = unquote(unquote(m.group(0)))
     try:
-        name = user.first_name or "بدون اسم"
-        username = f"@{user.username}" if user.username else "بدون يوزر"
-        await context.bot.send_message(chat_id=CHANNEL_ID,
-            text=f"🔥 <b>عضو جديد جرب البوت!</b>\n\n👤 الاسم: {name}\n🆔 اليوزر: {username}\n🆔 الايدي: <code>{user.id}</code>\n🎬 حمل من: {platform}\n🔗 اللينك: {url}",
-            parse_mode="HTML",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🚀 جرب البوت", url=BOT_LINK)]]))
+        r = requests.head(url, allow_redirects=True, timeout=10, headers={'User-Agent': 'Mozilla/5.0'})
+        if r.url and r.url != url: url = r.url
+    except: pass
+    return url.strip()
+
+@bot.chat_member_handler()
+def on_leave(update):
+    try:
+        if update.chat.username == "yuoe80":
+            old = update.old_chat_member.status
+            new = update.new_chat_member.status
+            user_id = str(update.new_chat_member.user.id)
+            if old in ['member', 'administrator'] and new in ['left', 'kicked']:
+                banned.add(user_id)
+                save_banned()
+                try: bot.send_message(int(user_id), BANNED_MSG, reply_markup=banned_keyboard(), parse_mode="Markdown")
+                except: pass
     except: pass
 
-# ==================== 5 - القوائم - كله أزرار ====================
-def main_menu(user_id):
-    buttons = [
-        [InlineKeyboardButton("📥 حمل فيديو", callback_data="how_to")],
-        [InlineKeyboardButton("📢 اشترك في القناة", url=CHANNEL_LINK)],
-        [InlineKeyboardButton("📩 تواصل مع المطور", url=DEV_LINK)],
-        [InlineKeyboardButton("📢 قناة المطور", url=CHANNEL_LINK)],
-        [InlineKeyboardButton("ℹ️ المنصات المدعومة", callback_data="platforms")],
-        [InlineKeyboardButton("🛡️ الحماية", callback_data="protection")],
-    ]
-    if user_id == OWNER_ID:
-        buttons.append([InlineKeyboardButton("👑 لوحة تحكم الاونر", callback_data="open_admin")])
-    return InlineKeyboardMarkup(buttons)
-
-def admin_menu():
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("⏸️ اطفي البوت", callback_data="bot_off"), InlineKeyboardButton("▶️ شغل البوت", callback_data="bot_on")],
-        [InlineKeyboardButton("📢 ابعت رسالة لكل الناس", callback_data="broadcast_start")],
-        [InlineKeyboardButton("📊 الاحصائيات", callback_data="stats"), InlineKeyboardButton("🚫 المحظورين", callback_data="banned_list")],
-        [InlineKeyboardButton("✅ فك حظر الكل", callback_data="unban_all")],
-        [InlineKeyboardButton("🔙 رجوع للقايمة", callback_data="back_home")]
-    ])
-
-# ==================== 6 - /start ====================
-async def start(update, context):
-    user = update.effective_user
-    if user.id in BANNED:
-        await update.message.reply_text("🚫 انت محظور من البوت للأبد لانك خرجت من القناة!",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📩 كلم المطور لفك الحظر", url=DEV_LINK)]]))
+# ===== أول ما يدخل =====
+@bot.message_handler(commands=['start'])
+def start(m):
+    if BOT_OFF and not is_owner(m):
+        bot.reply_to(m, "🔴 البوت مطفي دلوقتي")
         return
-    if not BOT_ENABLED and user.id != OWNER_ID:
-        await update.message.reply_text("🔴 البوت مطفي دلوقتي من المطور @TRAN_5\nجرب بعد شوية ⭐",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📢 تابع القناة", url=CHANNEL_LINK)]]))
+    uid = str(m.from_user.id)
+    if uid in banned:
+        bot.reply_to(m, BANNED_MSG, reply_markup=banned_keyboard(), parse_mode="Markdown")
         return
-    if not await is_subscribed(context, user.id):
-        await update.message.reply_text("⚠️ <b>لازم تشترك في القناة الاول عشان البوت يشتغل!</b>\n\nاشترك ودوس تحقق 👇",
-            parse_mode="HTML",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("📢 اشترك في القناة", url=CHANNEL_LINK)],
-                [InlineKeyboardButton("✅ انا اشتركت - تحقق", callback_data="check_sub")],
-                [InlineKeyboardButton("📩 المطور", url=DEV_LINK)]
-            ]))
+    # لو مش مشترك -> قوله اشترك
+    if not is_subscribed(m.from_user.id):
+        bot.reply_to(m, "👋 أهلاً بيك في بوت التحميل\n\n🔒 **عشان تستخدم البوت لازم تشترك في القناة الأول**\n\n1- دوس على زرار اشترك في القناة\n2- اشترك\n3- ارجع هنا ودوس تحقق اني اشتركت\n\nمش هتعرف تحمل غير لما تشترك 👇", reply_markup=sub_keyboard(), parse_mode="Markdown")
         return
-    KNOWN_USERS.add(user.id); save_json(USERS_FILE, KNOWN_USERS)
-    await update.message.reply_text(f"اهلا بيك يا {user.first_name} 👑🔥\n\nبوت تحميل فيديوهات من كل المنصات بدون علامة مائية ✅\n\nاختار من تحت 👇",
-        reply_markup=main_menu(user.id))
+    bot.reply_to(m, "أهلاً بيك 🔥\n**بوت تنزيل جميع الفيديوهات برابط**\n\nابعت أي لينك وهحملهولك:\n✅ تيك توك - انستا - يوتيوب - فيس - تويتر\n✅ حتى لو رابط مختصر أو مشفر\n\n⚠️ لو طلعت من القناة هتتحظر للأبد", reply_markup=main_keyboard(is_owner(m)), parse_mode="Markdown")
 
-# ==================== 7 - كل الازرار ====================
-async def all_buttons(update, context):
-    global BOT_ENABLED
-    query = update.callback_query
-    user_id = query.from_user.id
-    data = query.data
-    await query.answer()
+@bot.message_handler(commands=['admin', 'owner', 'panel'])
+def admin_cmd(m):
+    if not is_owner(m):
+        bot.reply_to(m, "مش ليك 😅")
+        return
+    bot.reply_to(m, "👑 **لوحة الأونر**", reply_markup=owner_keyboard(), parse_mode="Markdown")
 
+@bot.callback_query_handler(func=lambda c: True)
+def callbacks(c):
+    global BOT_OFF
+    data = c.data
+    uid = str(c.from_user.id)
+    chat_id = c.message.chat.id
+    msg_id = c.message.message_id
+
+    # ===== زرار التحقق - ده المهم =====
     if data == "check_sub":
-        if user_id in BANNED:
-            await query.answer("🚫 انت محظور للأبد!", show_alert=True); return
-        if await is_subscribed(context, user_id):
-            KNOWN_USERS.add(user_id); save_json(USERS_FILE, KNOWN_USERS)
-            await query.edit_message_text("✅ تمام! انت مشترك، ابعت اللينك دلوقتي 👑🔥", reply_markup=main_menu(user_id))
-        else:
-            await query.answer("❌ لسه مش مشترك! اشترك الاول", show_alert=True)
-        return
-
-    if data == "back_home":
-        await query.edit_message_text("اهلا بيك 👑🔥\n\nابعت لينك الفيديو وهحملهولك على طول 😉", reply_markup=main_menu(user_id))
-        return
-
-    if data == "how_to":
-        await query.edit_message_text("📥 <b>ازاي تحمل؟</b>\n\n1️⃣ انسخ لينك الفيديو\n2️⃣ ابعته هنا\n3️⃣ استنى ثواني وهيجيلك الفيديو ✅\n\n📩 المطور: @TRAN_5",
-            parse_mode="HTML",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 رجوع", callback_data="back_home")]]))
-        return
-
-    if data == "platforms":
-        await query.edit_message_text("📱 <b>المنصات المدعومة:</b>\n\n✅ TikTok\n✅ Instagram - ريلز / ستوري / بوست\n✅ YouTube - فيديو / شورتس\n✅ Facebook - فيديو / ريلز\n✅ Twitter / X\n✅ Snapchat\n✅ Pinterest\n✅ Reddit\n✅ Threads\n✅ Kwai / Likee",
-            parse_mode="HTML",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 رجوع", callback_data="back_home")]]))
-        return
-
-    if data == "protection":
-        await query.edit_message_text("🛡️ <b>الحماية:</b>\n\n✅ اشتراك اجباري في القناة\n✅ اللي يخرج = حظر للأبد\n✅ منع السبام - 1 فيديو كل 10 ثواني\n✅ حظر الروابط المشبوهة\n✅ حد اقصى 50 ميجا\n✅ لوحة اونر محمية بالايدي",
-            parse_mode="HTML",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 رجوع", callback_data="back_home")]]))
-        return
-
-    # ===== لوحة الاونر =====
-    if data == "open_admin":
-        if user_id != OWNER_ID:
-            await query.answer("❌ مش ليك!", show_alert=True); return
-        status = "🟢 شغال" if BOT_ENABLED else "🔴 مطفي"
-        await query.edit_message_text(f"👑 <b>لوحة تحكم الاونر</b>\n\n🤖 الحالة: {status}\n👥 المستخدمين: {len(KNOWN_USERS)}\n🚫 المحظورين: {len(BANNED)}",
-            parse_mode="HTML", reply_markup=admin_menu())
-        return
-
-    if user_id != OWNER_ID and data in ["bot_off", "bot_on", "broadcast_start", "stats", "unban_all", "banned_list"]:
-        await query.answer("❌ مش ليك!", show_alert=True); return
-
-    if data == "bot_off":
-        BOT_ENABLED = False
-        await query.edit_message_text("🔴 البوت اتطفى!", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("▶️ شغل البوت", callback_data="bot_on")],[InlineKeyboardButton("🔙 لوحة الاونر", callback_data="open_admin")]]))
-        await context.bot.send_message(chat_id=CHANNEL_ID, text="🔴 البوت مطفي دلوقتي للصيانة، هنرجع قريب ⭐")
-    elif data == "bot_on":
-        BOT_ENABLED = True
-        await query.edit_message_text("🟢 البوت اشتغل تاني! 🔥", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⏸️ اطفي البوت", callback_data="bot_off")],[InlineKeyboardButton("🔙 لوحة الاونر", callback_data="open_admin")]]))
-        await context.bot.send_message(chat_id=CHANNEL_ID, text="🟢 البوت اشتغل تاني! ابعتوا اللينكات 👑🔥")
-    elif data == "broadcast_start":
-        context.user_data["waiting_broadcast"] = True
-        await query.edit_message_text("📢 ابعت الرسالة اللي عايز تبعتها لكل الناس دلوقتي:\n(نص / صورة / فيديو)",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ الغاء", callback_data="open_admin")]]))
-    elif data == "stats":
-        await query.edit_message_text(f"📊 الاحصائيات:\n\n👥 المستخدمين: {len(KNOWN_USERS)}\n🚫 المحظورين: {len(BANNED)}\n🤖 الحالة: {'🔴 مطفي' if not BOT_ENABLED else '🟢 شغال'}",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 لوحة الاونر", callback_data="open_admin")]]))
-    elif data == "banned_list":
-        if not BANNED:
-            txt = "✅ مفيش حد محظور"
-        else:
-            txt = "🚫 المحظورين:\n" + "\n".join([f"- <code>{b}</code>" for b in list(BANNED)[:20]])
-        await query.edit_message_text(txt, parse_mode="HTML", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 لوحة الاونر", callback_data="open_admin")]]))
-    elif data == "unban_all":
-        BANNED.clear(); save_json(BANNED_FILE, BANNED)
-        await query.edit_message_text("✅ تم فك حظر الكل!", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 لوحة الاونر", callback_data="open_admin")]]))
-
-# ==================== 8 - الارسال الجماعي ====================
-async def broadcast_handler(update, context):
-    if update.effective_user.id == OWNER_ID and context.user_data.get("waiting_broadcast"):
-        context.user_data["waiting_broadcast"] = False
-        sent, failed = 0, 0
-        await update.message.reply_text(f"⏳ جاري الارسال لـ {len(KNOWN_USERS)} واحد...")
-        for uid in list(KNOWN_USERS):
-            try:
-                await context.bot.copy_message(chat_id=uid, from_chat_id=update.effective_chat.id, message_id=update.message.message_id)
-                sent += 1
-            except: failed += 1
-            await asyncio.sleep(0.05)
-        await update.message.reply_text(f"✅ تم!\n\n📩 وصلت لـ: {sent}\n❌ فشل: {failed}",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("👑 لوحة الاونر", callback_data="open_admin")]]))
-        return True
-    return False
-
-# ==================== 9 - التحميل - كل المنصات ====================
-def get_platform(url):
-    u = url.lower()
-    if "tiktok" in u: return "TikTok"
-    if "instagram" in u: return "Instagram"
-    if "youtube" in u or "youtu.be" in u: return "YouTube"
-    if "facebook" in u or "fb." in u: return "Facebook"
-    if "twitter" in u or "x.com" in u: return "Twitter / X"
-    if "snapchat" in u: return "Snapchat"
-    if "pinterest" in u: return "Pinterest"
-    if "reddit" in u: return "Reddit"
-    if "threads" in u: return "Threads"
-    return "فيديو"
-
-def add_watermark(inp, out):
-    try:
-        cmd = ["ffmpeg", "-y", "-i", inp, "-vf", "drawtext=text='Adi Amr | @TRAN_5':fontcolor=white:fontsize=28:box=1:boxcolor=black@0.6:boxborderw=8:x=w-tw-20:y=h-th-20", "-c:a", "copy", out]
-        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
-        if os.path.exists(out) and os.path.getsize(out) > 1000:
-            return out
-    except: pass
-    return inp
-
-async def handle_message(update, context):
-    user = update.effective_user
-    if await broadcast_handler(update, context): return
-    url = update.message.text.strip() if update.message.text else ""
-
-    # حماية: مش لينك
-    if not url.startswith("http"):
-        await update.message.reply_text("❌ ابعت لينك فيديو صحيح!", reply_markup=main_menu(user.id)); return
-    # حماية: لينك مش مدعوم
-    if not is_safe_url(url):
-        await update.message.reply_text("❌ المنصة دي مش مدعومة!\n\nشوف المنصات المدعومة من الزرار 👇", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📱 المنصات المدعومة", callback_data="platforms")]])); return
-    # حماية: محظور
-    if user.id in BANNED:
-        await update.message.reply_text("🚫 انت محظور من البوت للأبد لانك خرجت من القناة!",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📩 كلم المطور", url=DEV_LINK)]])); return
-    # حماية: البوت مطفي
-    if not BOT_ENABLED and user.id != OWNER_ID:
-        await update.message.reply_text("🔴 البوت مطفي دلوقتي من المطور @TRAN_5\nجرب بعد شوية ⭐",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📢 تابع القناة", url=CHANNEL_LINK)]])); return
-    # حماية: سبام
-    if user.id != OWNER_ID and is_spam(user.id):
-        await update.message.reply_text("⏳ استنى 10 ثواني بين كل فيديو والتاني!"); return
-    # حماية: اشتراك
-    if not await is_subscribed(context, user.id):
-        if user.id in KNOWN_USERS:
-            ban_user(user.id)
-            await update.message.reply_text("👋 لقد خرجت من القناة مع سلامة ⭐\n\n🚫 تم حظرك من البوت للأبد!\nعشان ترجع كلم المطور: @TRAN_5",
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📩 كلم المطور لفك الحظر", url=DEV_LINK)]]))
+        if uid in banned:
+            bot.send_message(chat_id, BANNED_MSG, reply_markup=banned_keyboard(), parse_mode="Markdown")
             return
-        await update.message.reply_text("⚠️ <b>البوت مش هيشتغل!</b>\n\nانت مش مشترك في القناة\nاشترك الاول 👇", parse_mode="HTML",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📢 اشترك في القناة", url=CHANNEL_LINK)],[InlineKeyboardButton("✅ انا اشتركت - تحقق", callback_data="check_sub")]]))
+        # لو اشترك فعلا -> دخله
+        if is_subscribed(c.from_user.id):
+            bot.edit_message_text("✅ **تم التحقق، انت اشتركت**\n\nدلوقتي ابعت لينك أي فيديو وانا احملهولك 🔥\n\nتيك توك - انستا - يوتيوب - فيس - تويتر", chat_id, msg_id, reply_markup=main_keyboard(c.from_user.username == OWNER), parse_mode="Markdown")
+        else:
+            # لو ما اشتركش وداس تحقق -> لازم يشترك
+            bot.answer_callback_query(c.id, "❌ انت لسه مشتركتش! اشترك الأول وبعدين دوس تحقق", show_alert=True)
+            bot.send_message(chat_id, "❌ **لسه مشتركتش في القناة**\n\nدوس على الزرار الأول واشترك، وبعدين دوس تحقق 👇", reply_markup=sub_keyboard(), parse_mode="Markdown")
         return
 
-    KNOWN_USERS.add(user.id); save_json(USERS_FILE, KNOWN_USERS)
-    platform = get_platform(url)
-    msg = await update.message.reply_text(f"⏳ جاري التحميل من {platform}... 🔥")
+    if data == "how":
+        bot.edit_message_text("📥 **ازاي تحمل؟**\n\n1- انسخ لينك الفيديو\n2- ابعته هنا\n3- استنى وهيوصلك", chat_id, msg_id, reply_markup=main_keyboard(c.from_user.username == OWNER), parse_mode="Markdown")
+        return
+    if data == "back_main":
+        bot.edit_message_text("أهلاً بيك 🔥\nابعت لينك الفيديو وانا احملهولك", chat_id, msg_id, reply_markup=main_keyboard(c.from_user.username == OWNER))
+        return
+    if data == "owner_panel":
+        if c.from_user.username != OWNER:
+            bot.answer_callback_query(c.id, "مش ليك 😅", show_alert=True); return
+        bot.edit_message_text("👑 **لوحة الأونر**", chat_id, msg_id, reply_markup=owner_keyboard(), parse_mode="Markdown")
+        return
+    if data == "owner_ban":
+        if c.from_user.username != OWNER: return
+        waiting[c.from_user.id] = "ban"
+        kb = InlineKeyboardMarkup(); kb.add(InlineKeyboardButton("❌ الغاء", callback_data="owner_panel"))
+        bot.edit_message_text("🚫 **حظر حد**\n\nابعت ايدي الشخص أو اعمله فوروارد", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
+        return
+    if data == "owner_unban":
+        if c.from_user.username != OWNER: return
+        waiting[c.from_user.id] = "unban"
+        kb = InlineKeyboardMarkup(); kb.add(InlineKeyboardButton("❌ الغاء", callback_data="owner_panel"))
+        bot.edit_message_text("✅ **فك حظر**\n\nابعت ايدي الشخص", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
+        return
+    if data == "owner_list":
+        if c.from_user.username != OWNER: return
+        txt = "مفيش حد محظور ✅" if not banned else "📋 **المحظورين:**\n\n" + "\n".join([f"`{x}`" for x in list(banned)[:30]])
+        kb = InlineKeyboardMarkup(); kb.add(InlineKeyboardButton("🔙 رجوع", callback_data="owner_panel"))
+        bot.edit_message_text(txt, chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
+        return
+    if data == "owner_stats":
+        if c.from_user.username != OWNER: return
+        status = "🔴 مطفي" if BOT_OFF else "🟢 شغال"
+        kb = InlineKeyboardMarkup(); kb.add(InlineKeyboardButton("🔙 رجوع", callback_data="owner_panel"))
+        bot.edit_message_text(f"📊 **احصائيات**\n\nحالة البوت: {status}\nعدد المحظورين: {len(banned)}", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
+        return
+    if data == "owner_off":
+        if c.from_user.username != OWNER: return
+        BOT_OFF = True
+        bot.edit_message_text("🔴 **البوت اتطفى**", chat_id, msg_id, reply_markup=owner_keyboard(), parse_mode="Markdown")
+        return
+    if data == "owner_on":
+        if c.from_user.username != OWNER: return
+        BOT_OFF = False
+        bot.edit_message_text("🟢 **البوت اشتغل تاني**", chat_id, msg_id, reply_markup=owner_keyboard(), parse_mode="Markdown")
+        return
 
+@bot.message_handler(func=lambda m: m.text and ("http" in m.text or "tiktok" in m.text or "instagram" in m.text or "youtu" in m.text or "facebook" in m.text or "fb.watch" in m.text or "bit.ly" in m.text or "t.co" in m.text))
+def download(m):
+    if m.from_user.id in waiting: return
+    if BOT_OFF and not is_owner(m):
+        bot.reply_to(m, "🔴 البوت مطفي دلوقتي")
+        return
+    uid = str(m.from_user.id)
+    if uid in banned:
+        bot.reply_to(m, BANNED_MSG, reply_markup=banned_keyboard(), parse_mode="Markdown")
+        return
+    # لو مش مشترك وحاول يحمل -> رجعه للاشتراك
+    if not is_subscribed(m.from_user.id):
+        bot.reply_to(m, "🔒 **لازم تشترك الأول عشان تحمل**\n\nاشترك وبعدين دوس تحقق 👇", reply_markup=sub_keyboard(), parse_mode="Markdown")
+        return
+    url = fix_url(m.text.strip())
+    msg = bot.reply_to(m, "⏳ بحمل الفيديو...")
     try:
-        await log_to_channel(context, user, url, platform)
-        os.makedirs("downloads", exist_ok=True)
-        for f in glob.glob("downloads/*"): 
-            try: os.remove(f)
-            except: pass
-
-        # محاولة 1: جودة عالية
-        ydl_opts = {
-            'format': 'best[ext=mp4]/best',
-            'outtmpl': 'downloads/%(id)s.%(ext)s',
-            'quiet': True, 'no_warnings': True, 'noplaylist': True,
-            'merge_output_format': 'mp4',
-            'http_headers': {'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1', 'Referer': 'https://www.tiktok.com/'},
-        }
-        file_path = None
+        opts = {'format': 'best[filesize<50M]/best', 'outtmpl': 'video.%(ext)s', 'quiet': True, 'noplaylist': True}
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+            filename = ydl.prepare_filename(info)
+        with open(filename, 'rb') as f:
+            bot.send_video(m.chat.id, f, caption="تم التحميل ✅ @yuoe80")
+        os.remove(filename)
+        bot.delete_message(m.chat.id, msg.message_id)
+    except:
         try:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            opts2 = {'format': 'best', 'outtmpl': 'file.%(ext)s', 'quiet': True, 'noplaylist': True}
+            with yt_dlp.YoutubeDL(opts2) as ydl:
                 info = ydl.extract_info(url, download=True)
-                file_path = ydl.prepare_filename(info)
+                filename = ydl.prepare_filename(info)
+            with open(filename, 'rb') as f:
+                if filename.endswith(('.jpg', '.png', '.webp')):
+                    bot.send_photo(m.chat.id, f, caption="تم التحميل ✅")
+                else:
+                    bot.send_document(m.chat.id, f, caption="تم التحميل ✅")
+            os.remove(filename)
+            bot.delete_message(m.chat.id, msg.message_id)
         except:
-            # محاولة 2: اي جودة - دي اللي بتنقذ TikTok
-            ydl_opts2 = {'format': 'best', 'outtmpl': 'downloads/%(id)s.%(ext)s', 'quiet': True, 'noplaylist': True}
-            with yt_dlp.YoutubeDL(ydl_opts2) as ydl:
-                info = ydl.extract_info(url, download=True)
-                file_path = ydl.prepare_filename(info)
+            bot.edit_message_text("❌ مش عارف أحمل اللينك ده، جرب لينك تاني أو كلم الدعم", m.chat.id, msg.message_id, reply_markup=main_keyboard(is_owner(m)))
 
-        if not file_path or not os.path.exists(file_path):
-            files = glob.glob("downloads/*")
-            if files: file_path = max(files, key=os.path.getctime)
-            else: raise Exception("No file")
-
-        # حماية: حجم كبير
-        if os.path.getsize(file_path) > MAX_FILE_SIZE:
-            await msg.edit_text("❌ الفيديو كبير جدا (اكتر من 50 ميجا)!\nجرب فيديو اقصر",
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 رجوع", callback_data="back_home")]]))
+@bot.message_handler(func=lambda m: True)
+def other(m):
+    if m.from_user.id in waiting:
+        action = waiting.pop(m.from_user.id)
+        target_id = None
+        if m.forward_from:
+            target_id = str(m.forward_from.id)
+        else:
+            nums = re.findall(r'\d+', m.text or "")
+            if nums: target_id = nums[0]
+        if not target_id:
+            bot.reply_to(m, "❌ ابعت ايدي صح أو فوروارد", reply_markup=owner_keyboard())
             return
-
-        final_file = add_watermark(file_path, file_path.rsplit(".", 1)[0] + "_wm.mp4")
-
-        await update.message.reply_video(video=open(final_file, 'rb'),
-            caption=f"✅ تم التحميل من {platform}\n\n📩 المطور: {DEV_USERNAME}\n📢 القناة: {CHANNEL_LINK}\n\n🔗 الأصلي: {url}",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("📩 تواصل مع المطور", url=DEV_LINK)],
-                [InlineKeyboardButton("📢 قناة المطور", url=CHANNEL_LINK)],
-                [InlineKeyboardButton("🔄 حمل فيديو تاني", callback_data="back_home")]
-            ]))
-        await msg.delete()
-        for f in glob.glob("downloads/*"):
-            try: os.remove(f)
+        if action == "ban":
+            banned.add(target_id); save_banned()
+            kb = InlineKeyboardMarkup(); kb.add(InlineKeyboardButton("✅ فك حظره", callback_data="owner_unban")); kb.add(InlineKeyboardButton("🔙 لوحة الأونر", callback_data="owner_panel"))
+            bot.reply_to(m, f"🚫 تم حظر `{target_id}`", reply_markup=kb, parse_mode="Markdown")
+            try: bot.send_message(int(target_id), BANNED_MSG, reply_markup=banned_keyboard(), parse_mode="Markdown")
             except: pass
-    except Exception as e:
-        print("DOWNLOAD ERROR:", e)
-        await msg.edit_text(f"❌ اللينك ده مش شغال!\n\nجرب:\n1️⃣ انسخ اللينك تاني من مشاركة -> نسخ الرابط\n2️⃣ جرب فيديو تاني\n\nكلم المطور: {DEV_USERNAME}",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📩 المطور", url=DEV_LINK)],[InlineKeyboardButton("🔙 رجوع", callback_data="back_home")]]))
+        else:
+            if target_id in banned:
+                banned.remove(target_id); save_banned()
+                bot.reply_to(m, f"✅ فكيت الحظر عن `{target_id}`", reply_markup=owner_keyboard(), parse_mode="Markdown")
+                try: bot.send_message(int(target_id), "✅ اتفك عنك الحظر، ارجع اشترك وابعت /start")
+                except: pass
+            else:
+                bot.reply_to(m, "مش محظور اصلا", reply_markup=owner_keyboard())
+        return
+    if BOT_OFF and not is_owner(m):
+        bot.reply_to(m, "🔴 البوت مطفي دلوقتي.")
+        return
+    uid = str(m.from_user.id)
+    if uid in banned:
+        bot.reply_to(m, BANNED_MSG, reply_markup=banned_keyboard(), parse_mode="Markdown")
+        return
+    if not is_subscribed(m.from_user.id):
+        bot.reply_to(m, "🔒 **لازم تشترك الأول**\n\nاشترك وبعدين دوس تحقق 👇", reply_markup=sub_keyboard(), parse_mode="Markdown")
+        return
+    bot.reply_to(m, "ابعت لينك فيديو بس 🔗", reply_markup=main_keyboard(is_owner(m)))
 
-# ==================== 10 - اللي يخرج من القناة = حظر ====================
-async def on_leave(update, context):
-    try:
-        member = update.chat_member
-        if member.chat.username != "yuoe80": return
-        if member.new_chat_member.status in ["left", "kicked"]:
-            user = member.from_user; ban_user(user.id)
-            try: await context.bot.send_message(chat_id=user.id, text="👋 لقد خرجت من القناة مع سلامة ⭐\n\n🚫 تم حظرك من البوت للأبد!\nلو عايز ترجع كلم المطور: @TRAN_5",
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📩 كلم المطور", url=DEV_LINK)]]))
-            except: pass
-            await context.bot.send_message(chat_id=CHANNEL_ID, text=f"👋 واحد خرج من القناة واتحظر! 🚫\n👤 {user.first_name} - @{user.username or 'بدون يوزر'}")
-    except Exception as e: print(e)
+def run_bot():
+    bot.infinity_polling()
 
-# ==================== 11 - Flask + التشغيل ====================
-flask_app = Flask(__name__)
-@flask_app.route('/')
-def home(): return "Bot is Running 👑🔥 - Adi Amr | @TRAN_5"
-@flask_app.route('/health')
-def health(): return "OK"
-
-def run_flask():
-    port = int(os.environ.get("PORT", 10000))
-    flask_app.run(host="0.0.0.0", port=port)
-
-def main():
-    threading.Thread(target=run_flask, daemon=True).start()
-    app = ApplicationBuilder().token(TOKEN).build()
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CallbackQueryHandler(all_buttons))
-    app.add_handler(ChatMemberHandler(on_leave, ChatMemberHandler.CHAT_MEMBER))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
-    print("Bot is running...")
-    app.run_polling()
+Thread(target=run_bot).start()
 
 if __name__ == "__main__":
-    main()
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
