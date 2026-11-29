@@ -6,7 +6,16 @@ import yt_dlp
 from urllib.parse import unquote
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-TOKEN = os.environ.get("TOKEN")
+# هنا التعديل: بيقرا من TOKEN_BOT
+TOKEN = os.environ.get("TOKEN_BOT", "").strip()
+# لو ملقاش TOKEN_BOT يجرب TOKEN العادي كمان
+if not TOKEN:
+    TOKEN = os.environ.get("TOKEN", "").strip()
+
+if not TOKEN:
+    print("❌ ERROR: TOKEN_BOT مش موجود في Render Environment")
+    raise SystemExit("حط TOKEN_BOT في Render")
+
 bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
 
@@ -42,7 +51,6 @@ def is_subscribed(user_id):
     except:
         return False
 
-# ===== ازرار الاشتراك =====
 def sub_keyboard():
     kb = InlineKeyboardMarkup()
     kb.add(InlineKeyboardButton("📢 1- اشترك في القناة الأول", url="https://t.me/yuoe80"))
@@ -99,7 +107,6 @@ def on_leave(update):
                 except: pass
     except: pass
 
-# ===== أول ما يدخل =====
 @bot.message_handler(commands=['start'])
 def start(m):
     if BOT_OFF and not is_owner(m):
@@ -109,7 +116,6 @@ def start(m):
     if uid in banned:
         bot.reply_to(m, BANNED_MSG, reply_markup=banned_keyboard(), parse_mode="Markdown")
         return
-    # لو مش مشترك -> قوله اشترك
     if not is_subscribed(m.from_user.id):
         bot.reply_to(m, "👋 أهلاً بيك في بوت التحميل\n\n🔒 **عشان تستخدم البوت لازم تشترك في القناة الأول**\n\n1- دوس على زرار اشترك في القناة\n2- اشترك\n3- ارجع هنا ودوس تحقق اني اشتركت\n\nمش هتعرف تحمل غير لما تشترك 👇", reply_markup=sub_keyboard(), parse_mode="Markdown")
         return
@@ -130,16 +136,13 @@ def callbacks(c):
     chat_id = c.message.chat.id
     msg_id = c.message.message_id
 
-    # ===== زرار التحقق - ده المهم =====
     if data == "check_sub":
         if uid in banned:
             bot.send_message(chat_id, BANNED_MSG, reply_markup=banned_keyboard(), parse_mode="Markdown")
             return
-        # لو اشترك فعلا -> دخله
         if is_subscribed(c.from_user.id):
             bot.edit_message_text("✅ **تم التحقق، انت اشتركت**\n\nدلوقتي ابعت لينك أي فيديو وانا احملهولك 🔥\n\nتيك توك - انستا - يوتيوب - فيس - تويتر", chat_id, msg_id, reply_markup=main_keyboard(c.from_user.username == OWNER), parse_mode="Markdown")
         else:
-            # لو ما اشتركش وداس تحقق -> لازم يشترك
             bot.answer_callback_query(c.id, "❌ انت لسه مشتركتش! اشترك الأول وبعدين دوس تحقق", show_alert=True)
             bot.send_message(chat_id, "❌ **لسه مشتركتش في القناة**\n\nدوس على الزرار الأول واشترك، وبعدين دوس تحقق 👇", reply_markup=sub_keyboard(), parse_mode="Markdown")
         return
@@ -200,7 +203,6 @@ def download(m):
     if uid in banned:
         bot.reply_to(m, BANNED_MSG, reply_markup=banned_keyboard(), parse_mode="Markdown")
         return
-    # لو مش مشترك وحاول يحمل -> رجعه للاشتراك
     if not is_subscribed(m.from_user.id):
         bot.reply_to(m, "🔒 **لازم تشترك الأول عشان تحمل**\n\nاشترك وبعدين دوس تحقق 👇", reply_markup=sub_keyboard(), parse_mode="Markdown")
         return
