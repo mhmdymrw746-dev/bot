@@ -1591,7 +1591,8 @@ def other(m):
                     bot.reply_to(m, f"❌ غلط! الصح هو {correct}", reply_markup=back_main())
                 return
             if w == "translate":
-                waiting.pop(m.from_user.id, None); txt = (m```python
+                
+                waiting.pop(m.from_user.id, None); txt = (m.text or "").strip()
                 waiting.pop(m.from_user.id, None); txt = (m.text or "").strip()
                 try:
                     q = urllib.parse.quote(txt); is_arabic = any('\u0600' <= ch <= '\u06FF' for ch in txt); target = "en" if is_arabic else "ar"; url = f"https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={target}&dt=t&q={q}"; r = requests.get(url, timeout=10).json(); trans = "".join([x[0] for x in r[0]])
