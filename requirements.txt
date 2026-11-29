@@ -1,4 +1,4 @@
 telebot
+yt-dlp>=2024.10.7
 Flask
-yt-dlp
 requests
