@@ -25,15 +25,33 @@ banned = set()
 if os.path.exists(BANNED_FILE):
     with open(BANNED_FILE, "r") as f:
         banned = set(line.strip() for line in f if line.strip())
-    print(f"Loaded banned: {banned}")
 
 def save_banned():
     with open(BANNED_FILE, "w") as f:
         for uid in banned:
             f.write(str(uid) + "\n")
-    print(f"Saved banned: {banned}")
 
-BANNED_MSG = "🚫 **انت محظور من البوت**\n\nالسبب: طلعت من القناة\nالحظر للأبد\nكلم الدعم: @TRAN_5"
+# ===== رسالة الحظر الجديدة - بتفهمه ليه وازاي يفك =====
+BANNED_MSG = (
+    "🚫 **انت اتحظرت من البوت**\n\n"
+    "❓ **ليه اتحظرت؟**\n"
+    "عشان انت طلعت من القناة بتاعتنا @yuoe80\n"
+    "والقانون بتاع البوت بيقول:\n"
+    "اللي يطلع من القناة = حظر للأبد\n"
+    "حتى لو رجعت اشتركت تاني، هتفضل محظور\n\n"
+    "🔓 **ازاي تفك الحظر؟**\n"
+    "الحظر مش بيتفك لوحده، لازم تكلم الأونر\n\n"
+    "1- دوس على زرار كلم الدعم تحت 👇\n"
+    "2- ابعتله رسالة فيها:\n"
+    "• انك اتحظرت\n"
+    "• الايدي بتاعك\n"
+    "• اسكرين انك اشتركت في القناة تاني\n\n"
+    "3- استنى الأونر يرد عليك، لو وافق هيفك عنك الحظر\n"
+    "ولو رفض، هتفضل محظور\n\n"
+    "⚠️ متحاولش تبعت لينكات، مش هتشتغل طول ما انت محظور\n"
+    "⚠️ متعملش حساب تاني، هيتحظر برضه\n\n"
+    "الدعم: @TRAN_5"
+)
 
 @app.route('/')
 def home():
@@ -46,8 +64,7 @@ def is_subscribed(user_id):
     try:
         member = bot.get_chat_member(CHANNEL, user_id)
         return member.status in ['member', 'administrator', 'creator']
-    except Exception as e:
-        print(f"is_subscribed error for {user_id}: {e}")
+    except:
         return False
 
 def sub_keyboard():
@@ -68,7 +85,8 @@ def main_keyboard(is_owner_user=False):
 
 def banned_keyboard():
     kb = InlineKeyboardMarkup()
-    kb.add(InlineKeyboardButton("🆘 كلم الدعم لفك الحظر", url="https://t.me/TRAN_5"))
+    kb.add(InlineKeyboardButton("🔓 اطلب فك الحظر - كلم الدعم", url="https://t.me/TRAN_5"))
+    kb.add(InlineKeyboardButton("📢 اشترك في القناة تاني", url="https://t.me/yuoe80"))
     return kb
 
 def owner_keyboard():
@@ -92,48 +110,36 @@ def fix_url(text):
     except: pass
     return url.strip()
 
-# ===== ده اللي بيحظر اللي يطلع =====
 @bot.chat_member_handler()
 def on_chat_member(update):
-    print(f"CHAT_MEMBER EVENT: chat={update.chat.id} user={update.new_chat_member.user.id} old={update.old_chat_member.status} new={update.new_chat_member.status} username={update.chat.username}")
     try:
         chat_username = getattr(update.chat, 'username', '')
-        # اقبل اي قناة فيها yuoe80 او ايدي القناة
         if chat_username and chat_username != "yuoe80":
-            print(f"تجاهل قناة تانية: {chat_username}")
             return
         old = update.old_chat_member.status
         new = update.new_chat_member.status
         user_id = str(update.new_chat_member.user.id)
-        user_name = update.new_chat_member.user.username
-        if user_name == OWNER:
-            print("ده الأونر، مش هحظره")
+        if update.new_chat_member.user.username == OWNER:
             return
         if old in ['member', 'administrator', 'creator'] and new in ['left', 'kicked']:
             banned.add(user_id)
             save_banned()
-            print(f"🚫 حظرت {user_id} عشان طلع من القناة")
             try:
-                bot.send_message(int(user_id), BANNED_MSG, reply_markup=banned_keyboard(), parse_mode="Markdown")
-            except Exception as e:
-                print(f"مش عارف ابعت رسالة حظر: {e}")
-    except Exception as e:
-        print("chat_member error:", e)
-
-# ده احتياطي لنفس الحدث
-@bot.my_chat_member_handler()
-def on_my_chat_member(update):
-    print(f"MY_CHAT_MEMBER EVENT: {update}")
+                # بيبعتله الرسالة الجديدة + الايدي بتاعه عشان يبعته للدعم
+                bot.send_message(int(user_id), BANNED_MSG + f"\n\n🆔 الايدي بتاعك: `{user_id}`\nابعته للدعم لما تكلمه", reply_markup=banned_keyboard(), parse_mode="Markdown")
+            except:
+                pass
+    except:
+        pass
 
 @bot.message_handler(commands=['start'])
 def start(m):
-    print(f"START from {m.from_user.id} @{m.from_user.username} banned={str(m.from_user.id) in banned}")
     if BOT_OFF and not is_owner(m):
         bot.reply_to(m, "🔴 البوت مطفي دلوقتي")
         return
     uid = str(m.from_user.id)
     if uid in banned:
-        bot.reply_to(m, BANNED_MSG, reply_markup=banned_keyboard(), parse_mode="Markdown")
+        bot.reply_to(m, BANNED_MSG + f"\n\n🆔 الايدي بتاعك: `{uid}`", reply_markup=banned_keyboard(), parse_mode="Markdown")
         return
     if not is_subscribed(m.from_user.id):
         bot.reply_to(m, "👋 أهلاً بيك في بوت التحميل\n\n🔒 **عشان تستخدم البوت لازم تشترك في القناة الأول**\n\n1- دوس على زرار اشترك في القناة\n2- اشترك\n3- ارجع هنا ودوس تحقق اني اشتركت\n\nمش هتعرف تحمل غير لما تشترك 👇", reply_markup=sub_keyboard(), parse_mode="Markdown")
@@ -156,7 +162,7 @@ def callbacks(c):
     msg_id = c.message.message_id
     if data == "check_sub":
         if uid in banned:
-            bot.send_message(chat_id, BANNED_MSG, reply_markup=banned_keyboard(), parse_mode="Markdown")
+            bot.send_message(chat_id, BANNED_MSG + f"\n\n🆔 الايدي بتاعك: `{uid}`", reply_markup=banned_keyboard(), parse_mode="Markdown")
             return
         if is_subscribed(c.from_user.id):
             bot.edit_message_text("✅ **تم التحقق، انت اشتركت**\n\nدلوقتي ابعت لينك أي فيديو وانا احملهولك 🔥", chat_id, msg_id, reply_markup=main_keyboard(c.from_user.username == OWNER), parse_mode="Markdown")
@@ -218,7 +224,7 @@ def download(m):
         return
     uid = str(m.from_user.id)
     if uid in banned:
-        bot.reply_to(m, BANNED_MSG, reply_markup=banned_keyboard(), parse_mode="Markdown")
+        bot.reply_to(m, BANNED_MSG + f"\n\n🆔 الايدي بتاعك: `{uid}`", reply_markup=banned_keyboard(), parse_mode="Markdown")
         return
     if not is_subscribed(m.from_user.id):
         bot.reply_to(m, "🔒 **لازم تشترك الأول عشان تحمل**\n\nاشترك وبعدين دوس تحقق 👇", reply_markup=sub_keyboard(), parse_mode="Markdown")
@@ -267,7 +273,7 @@ def other(m):
             banned.add(target_id); save_banned()
             kb = InlineKeyboardMarkup(); kb.add(InlineKeyboardButton("✅ فك حظره", callback_data="owner_unban")); kb.add(InlineKeyboardButton("🔙 لوحة الأونر", callback_data="owner_panel"))
             bot.reply_to(m, f"🚫 تم حظر `{target_id}`", reply_markup=kb, parse_mode="Markdown")
-            try: bot.send_message(int(target_id), BANNED_MSG, reply_markup=banned_keyboard(), parse_mode="Markdown")
+            try: bot.send_message(int(target_id), BANNED_MSG + f"\n\n🆔 الايدي بتاعك: `{target_id}`", reply_markup=banned_keyboard(), parse_mode="Markdown")
             except: pass
         else:
             if target_id in banned:
@@ -283,7 +289,7 @@ def other(m):
         return
     uid = str(m.from_user.id)
     if uid in banned:
-        bot.reply_to(m, BANNED_MSG, reply_markup=banned_keyboard(), parse_mode="Markdown")
+        bot.reply_to(m, BANNED_MSG + f"\n\n🆔 الايدي بتاعك: `{uid}`", reply_markup=banned_keyboard(), parse_mode="Markdown")
         return
     if not is_subscribed(m.from_user.id):
         bot.reply_to(m, "🔒 **لازم تشترك الأول**\n\nاشترك وبعدين دوس تحقق 👇", reply_markup=sub_keyboard(), parse_mode="Markdown")
