@@ -1,4 +1,4 @@
-import os, re, requests, time, traceback, subprocess, math, json, datetime, random
+import os, re, requests, time, traceback, subprocess, math, json, datetime, base64
 import telebot
 from flask import Flask
 from threading import Thread
@@ -21,8 +21,8 @@ OWNER = "TRAN_5"
 BOT_OFF = False
 waiting = {}
 pending_ban = {}
-STAR_TO_POINT = 10
 
+STAR_TO_POINT = 10
 POINTS_FILE = "points.json"
 USERS_FILE = "users.json"
 BANNED_FILE = "banned.txt"
@@ -59,13 +59,13 @@ def save_shop():
 def get_points(uid):
     uid = str(uid)
     if uid not in points:
-        points[uid] = {"points": 0, "daily": 0, "weekly": 0, "total_earned": 0, "total_spent": 0, "referrals": 0, "streak": 0, "last_daily_date": ""}
+        points[uid] = {"points": 0, "daily": 0, "weekly": 0, "total_earned": 0, "total_spent": 0}
     return points[uid]["points"]
 
 def add_points(uid, amount):
     uid = str(uid)
     if uid not in points:
-        points[uid] = {"points": 0, "daily": 0, "weekly": 0, "total_earned": 0, "total_spent": 0, "referrals": 0, "streak": 0, "last_daily_date": ""}
+        points[uid] = {"points": 0, "daily": 0, "weekly": 0, "total_earned": 0, "total_spent": 0}
     points[uid]["points"] += amount
     if amount > 0:
         points[uid]["total_earned"] += amount
@@ -73,22 +73,6 @@ def add_points(uid, amount):
         points[uid]["total_spent"] += abs(amount)
     save_json(POINTS_FILE, points)
     return points[uid]["points"]
-
-def is_vip(uid):
-    return shop_data.get(str(uid), {}).get("vip_until", 0) > time.time()
-
-def engrave_cost(uid):
-    # لو عنده باكدج يبقى ببلاش
-    if shop_data.get(str(uid), {}).get("pack", 0) > 0:
-        return 0
-    return 50 if is_vip(uid) else 100
-
-def get_vip_left(uid):
-    left = shop_data.get(str(uid), {}).get("vip_until", 0) - time.time()
-    if left <= 0: return "مش VIP"
-    days = int(left // 86400)
-    if days > 0: return f"VIP فاضل {days} يوم 👑"
-    return f"VIP فاضل {int(left//3600)} ساعة 👑"
 
 def save_user(m):
     uid = str(m.from_user.id)
@@ -104,6 +88,96 @@ def log_to_channel(text):
 def get_size_mb(path):
     try: return os.path.getsize(path) / (1024*1024)
     except: return 0
+
+# ===== فك اللينكات المشفرة =====
+def try_decode_base64(text):
+    text = re.sub(r'\s+', '', text.strip())
+    try:
+        if len(text) < 20 or len(text) % 4 != 0:
+            return None
+        if not re.match(r'^[A-Za-z0-9+/=_-]+$', text):
+            return None
+        text_padded = text + '=' * (-len(text) % 4)
+        decoded = base64.urlsafe_b64decode(text_padded).decode('utf-8', errors='ignore')
+        if decoded.startswith('http'):
+            return decoded.strip()
+    except: pass
+    return None
+
+def try_decode_hex(text):
+    text = text.strip()
+    try:
+        if len(text) < 20 or len(text) % 2 != 0:
+            return None
+        if not re.match(r'^[0-9a-fA-F]+$', text):
+            return None
+        decoded = bytes.fromhex(text).decode('utf-8', errors='ignore')
+        if decoded.startswith('http'):
+            return decoded.strip()
+    except: pass
+    return None
+
+def decode_encrypted_link(text):
+    text = (text or "").strip()
+    if "http" in text:
+        decoded = unquote(unquote(text))
+        m = re.search(r'https?://\S+', decoded)
+        if m:
+            return m.group(0).strip()
+        return decoded.strip()
+    b64 = try_decode_base64(text)
+    if b64:
+        return decode_encrypted_link(b64)
+    hx = try_decode_hex(text)
+    if hx:
+        return decode_encrypted_link(hx)
+    try:
+        decoded2 = unquote(unquote(text))
+        if "." in decoded2 and "/" in decoded2:
+            if not decoded2.startswith("http"):
+                decoded2 = "https://" + decoded2
+            return decoded2
+    except: pass
+    return text
+
+def fix_url(text):
+    text = decode_encrypted_link(text)
+    m = re.search(r'https?://\S+', text)
+    if not m:
+        if "." in text and "/" in text:
+            return "https://" + text.strip()
+        return text.strip()
+    url = unquote(unquote(m.group(0)))
+    try:
+        r = requests.head(url, allow_redirects=True, timeout=10, headers={'User-Agent': 'Mozilla/5.0'})
+        if r.url and r.url != url:
+            url = r.url
+    except: pass
+    if "%" in url:
+        url = decode_encrypted_link(url)
+    return url.strip()
+
+def is_vip(uid):
+    return shop_data.get(str(uid), {}).get("vip_until", 0) > time.time()
+
+def engrave_cost(uid):
+    if shop_data.get(str(uid), {}).get("pack", 0) > 0:
+        return 0
+    return 50 if is_vip(uid) else 100
+
+def get_vip_left(uid):
+    left = shop_data.get(str(uid), {}).get("vip_until", 0) - time.time()
+    if left <= 0: return "مش VIP"
+    days = int(left // 86400)
+    if days > 0: return f"VIP فاضل {days} يوم 👑"
+    hours = int(left // 3600)
+    return f"VIP فاضل {hours} ساعة 👑"
+
+def is_double(uid):
+    return shop_data.get(str(uid), {}).get("double_until", 0) > time.time()
+
+def is_4k(uid):
+    return shop_data.get(str(uid), {}).get("4k_until", 0) > time.time()
 
 BANNED_MSG = "🚫 **انت اتحظرت من البوت**\n\nعشان طلعت من القناة @yuoe80\nاللي يطلع = حظر للأبد\n\n🔓 فك الحظر: كلم الدعم @TRAN_5"
 WARN_MSG = "⚠️ **استنى! انت طلعت من القناة**\n\nقدامك **10 ثواني** بس ترجع تشترك تاني\n\n⏰ لو مرجعتش هتتحظر **للأبد**"
@@ -122,7 +196,7 @@ def is_subscribed(user_id):
     except:
         return False
 
-# ================= كيبوردات =================
+# ================= الكيبوردات =================
 def sub_keyboard():
     kb = InlineKeyboardMarkup()
     kb.add(InlineKeyboardButton("📢 1- اشترك في القناة الأول", url="https://t.me/yuoe80"))
@@ -141,7 +215,6 @@ def main_keyboard(is_owner_user=False):
     kb.add(InlineKeyboardButton("✨ حفر اسمك على الفيديو 💙", callback_data="open_engrave"))
     kb.add(InlineKeyboardButton("🎁 النقاط والهدايا", callback_data="open_points"), InlineKeyboardButton("⭐ شحن بالنجوم", callback_data="open_stars"))
     kb.add(InlineKeyboardButton("🛒 متجر النقاط 🛍️", callback_data="open_shop"))
-    kb.add(InlineKeyboardButton("🏆 الصدارة", callback_data="leaderboard"), InlineKeyboardButton("👥 دعوة صحابك +20", callback_data="referral"))
     kb.add(InlineKeyboardButton("📊 رصيدي", callback_data="my_balance"), InlineKeyboardButton("📖 ازاي استخدم البوت؟", callback_data="how"))
     kb.add(InlineKeyboardButton("📢 قناتنا", url="https://t.me/yuoe80"), InlineKeyboardButton("🆘 الدعم", url="https://t.me/TRAN_5"))
     if is_owner_user:
@@ -153,6 +226,7 @@ def download_menu_keyboard():
     kb.add(InlineKeyboardButton("📱 تيك توك", callback_data="dl_tiktok"), InlineKeyboardButton("📸 انستجرام", callback_data="dl_instagram"))
     kb.add(InlineKeyboardButton("▶️ يوتيوب", callback_data="dl_youtube"), InlineKeyboardButton("👍 فيسبوك", callback_data="dl_facebook"))
     kb.add(InlineKeyboardButton("🐦 تويتر / X", callback_data="dl_twitter"), InlineKeyboardButton("🌐 موقع تاني", callback_data="dl_other"))
+    kb.add(InlineKeyboardButton("🔓 لينك مشفر", callback_data="dl_encrypted"))
     kb.add(InlineKeyboardButton("🔙 القايمة الرئيسية 💙", callback_data="back_main"))
     return kb
 
@@ -161,10 +235,9 @@ def points_keyboard(uid):
     kb.add(InlineKeyboardButton("🎁 هدية يومية +5 نقاط", callback_data="gift_daily"))
     kb.add(InlineKeyboardButton("🎁 هدية أسبوعية +35 نقطة", callback_data="gift_weekly"))
     kb.add(InlineKeyboardButton("⭐ شحن بالنجوم (1-100)", callback_data="open_stars"))
+    kb.add(InlineKeyboardButton("✨ حفر اسمك - 100 نقطة", callback_data="open_engrave"))
     kb.add(InlineKeyboardButton("🛒 متجر النقاط", callback_data="open_shop"))
-    kb.add(InlineKeyboardButton("✨ حفر اسمك", callback_data="open_engrave"))
-    kb.add(InlineKeyboardButton("👥 دعوة صحابك +20", callback_data="referral"))
-    kb.add(InlineKeyboardButton("🏆 الصدارة", callback_data="leaderboard"))
+    kb.add(InlineKeyboardButton("📊 رصيدي", callback_data="my_balance"))
     kb.add(InlineKeyboardButton("🔙 القايمة الرئيسية 💙", callback_data="back_main"))
     return kb
 
@@ -187,47 +260,48 @@ def shop_keyboard(uid):
     uid = str(uid)
     p = get_points(uid)
     vip = is_vip(uid)
-    s = shop_data.get(uid, {})
+    has_legend = shop_data.get(uid, {}).get("legend", False)
+    has_no_logo = shop_data.get(uid, {}).get("no_logo", False)
+    has_4k = is_4k(uid)
+    has_double = is_double(uid)
+    has_gold = shop_data.get(uid, {}).get("gold_name", False)
+    has_pack = shop_data.get(uid, {}).get("pack", 0)
+    has_remind = shop_data.get(uid, {}).get("remind", False)
     kb = InlineKeyboardMarkup(row_width=1)
     if vip:
         kb.add(InlineKeyboardButton(f"👑 انت VIP - {get_vip_left(uid)}", callback_data="my_balance"))
     else:
         kb.add(InlineKeyboardButton("👑 VIP أسبوع - 500 نقطة (الحفر بـ 50)", callback_data="shop_vip7"))
         kb.add(InlineKeyboardButton("👑 VIP شهر - 1500 نقطة (الحفر بـ 50)", callback_data="shop_vip30"))
-    if s.get("legend"):
+    if has_legend:
         kb.add(InlineKeyboardButton("✅ ستايل أسطوري مفتوح 🎨", callback_data="open_engrave"))
     else:
         kb.add(InlineKeyboardButton("🎨 ستايل أسطوري - 250 نقطة (دائم)", callback_data="shop_legend"))
-    if s.get("no_logo"):
+    if has_no_logo:
         kb.add(InlineKeyboardButton("✅ حفر بدون لوجو مفتوح", callback_data="open_engrave"))
     else:
         kb.add(InlineKeyboardButton("🚫 حفر بدون لوجو - 200 نقطة (دائم)", callback_data="shop_nologo"))
-    if s.get("double_until", 0) > time.time():
+    if has_double:
         kb.add(InlineKeyboardButton("✅ مضاعف النقاط شغال ✖️2", callback_data="my_balance"))
     else:
         kb.add(InlineKeyboardButton("✖️2 مضاعف النقاط 7 أيام - 400 نقطة", callback_data="shop_double"))
-    if s.get("4k_until", 0) > time.time():
+    if has_4k:
         kb.add(InlineKeyboardButton("✅ تحميل 4K شغال 📺", callback_data="my_balance"))
     else:
         kb.add(InlineKeyboardButton("📺 تحميل 4K لمدة 30 يوم - 600 نقطة", callback_data="shop_4k"))
     kb.add(InlineKeyboardButton("🎵 حفر + أغنية على الفيديو - 150 نقطة", callback_data="shop_song"))
-    if s.get("gold_name"):
+    if has_gold:
         kb.add(InlineKeyboardButton("✅ اسمك ذهبي 👑", callback_data="my_balance"))
     else:
         kb.add(InlineKeyboardButton("👑 اسم ذهبي في القايمة - 1000 نقطة (دائم)", callback_data="shop_goldname"))
-    if s.get("pack", 0) > 0:
-        kb.add(InlineKeyboardButton(f"📦 عندك باكدج: {s['pack']} حفرة جاهزة", callback_data="open_engrave"))
+    if has_pack > 0:
+        kb.add(InlineKeyboardButton(f"📦 عندك باكدج: {has_pack} حفرة جاهزة", callback_data="open_engrave"))
     else:
         kb.add(InlineKeyboardButton("📦 باكدج 3 حفرات - 250 نقطة", callback_data="shop_pack"))
-    if s.get("remind"):
+    if has_remind:
         kb.add(InlineKeyboardButton("✅ تنبيه الهدية شغال 🔔", callback_data="my_balance"))
     else:
         kb.add(InlineKeyboardButton("🔔 تنبيه الهدية اليومية - 100 نقطة (دائم)", callback_data="shop_remind"))
-    if s.get("streak_protect"):
-        kb.add(InlineKeyboardButton("✅ حماية السلسلة شغالة 🛡️", callback_data="my_balance"))
-    else:
-        kb.add(InlineKeyboardButton("🛡️ حماية سلسلة الهدايا - 150 نقطة", callback_data="shop_protect"))
-    kb.add(InlineKeyboardButton("🎲 حظك اليوم - 50 نقطة (اكسب لحد 500)", callback_data="shop_luck"))
     kb.add(InlineKeyboardButton("⚡ تحميل سريع 7 أيام - 300 نقطة", callback_data="shop_fast"))
     kb.add(InlineKeyboardButton("🎁 ابعت هدية 100 نقطة لصاحبك", callback_data="shop_gift"))
     kb.add(InlineKeyboardButton(f"💰 رصيدك: {p} نقطة", callback_data="my_balance"))
@@ -285,16 +359,6 @@ def back_to_main_keyboard():
     kb.add(InlineKeyboardButton("🔙 القايمة الرئيسية 💙", callback_data="back_main"))
     return kb
 
-def fix_url(text):
-    m = re.search(r'https?://\S+', text)
-    if not m: return text.strip()
-    url = unquote(unquote(m.group(0)))
-    try:
-        r = requests.head(url, allow_redirects=True, timeout=10, headers={'User-Agent': 'Mozilla/5.0'})
-        if r.url and r.url != url: url = r.url
-    except: pass
-    return url.strip()
-
 SITES = {
     "dl_tiktok": {"name": "تيك توك 📱", "domains": ["tiktok.com", "vm.tiktok", "vt.tiktok"], "emoji": "📱"},
     "dl_instagram": {"name": "انستجرام 📸", "domains": ["instagram.com", "instagr.am"], "emoji": "📸"},
@@ -302,9 +366,10 @@ SITES = {
     "dl_facebook": {"name": "فيسبوك 👍", "domains": ["facebook.com", "fb.watch", "fb.gg"], "emoji": "👍"},
     "dl_twitter": {"name": "تويتر / X 🐦", "domains": ["twitter.com", "x.com", "t.co"], "emoji": "🐦"},
     "dl_other": {"name": "موقع تاني 🌐", "domains": [], "emoji": "🌐"},
+    "dl_encrypted": {"name": "لينك مشفر 🔓", "domains": [], "emoji": "🔓"},
 }
 
-def engrave_video(input_path, output_path, name, style="classic", no_logo=False, uid=""):
+def engrave_video(input_path, output_path, name, style="classic", no_logo=False):
     styles = {
         "classic": {"fontcolor": "white", "boxcolor": "black@0.6", "shadowcolor": "black", "fontsize": 60, "borderw": 3},
         "fire": {"fontcolor": "0xFF4500", "boxcolor": "black@0.7", "shadowcolor": "0xFF0000", "fontsize": 70, "borderw": 4},
@@ -322,7 +387,10 @@ def engrave_video(input_path, output_path, name, style="classic", no_logo=False,
         f"x=(w-text_w)/2:y=h-text_h-80"
     )
     if not no_logo:
-        filter_str += f",drawtext=text='@{OWNER} | @yuoe80':fontcolor=white@0.7:fontsize=28:x=w-text_w-20:y=20:box=1:boxcolor=black@0.4:boxborderw=8"
+        filter_str += (
+            f",drawtext=text='@{OWNER} | @yuoe80':fontcolor=white@0.7:fontsize=28:"
+            f"x=w-text_w-20:y=20:box=1:boxcolor=black@0.4:boxborderw=8"
+        )
     cmd = ["ffmpeg", "-y", "-i", input_path, "-vf", filter_str, "-c:a", "copy", output_path]
     subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
     return os.path.exists(output_path)
@@ -360,14 +428,12 @@ def split_video(input_path):
     except: pass
     return [input_path]
 
-def do_download(m, url, site_name=""):
+def do_download(m, url, site_name="", use_4k=False):
     chat_id = m.chat.id
     status_msg = bot.reply_to(m, f"⏳ بحمل فيديو {site_name}...\n\nلو الفيديو كبير استنى شوية 💙", reply_markup=back_to_main_keyboard())
     try:
-        # لو عنده 4K حمل بجودة عالية
-        is_4k = shop_data.get(str(m.from_user.id), {}).get("4k_until", 0) > time.time()
-        if is_4k:
-            formats_to_try = ['best[height<=2160][filesize<48M]/best[height<=2160]', 'best[height<=1080][filesize<48M]/best[height<=1080]', 'best']
+        if use_4k:
+            formats_to_try = ['best[height<=2160][filesize<48M]/best[height<=2160]', 'best[height<=1080]/best[height<=1080]', 'best']
         else:
             formats_to_try = ['best[height<=1080][filesize<48M]/best[height<=1080]', 'best[height<=720][filesize<48M]/best[height<=720]', 'best[height<=480]/best[height<=480]', 'best']
         filename = None
@@ -474,20 +540,6 @@ def on_payment(m):
 def start(m):
     try:
         save_user(m)
-        # دعوة صحابك
-        args = m.text.split()
-        if len(args) > 1 and args[1].startswith("ref_"):
-            try:
-                inviter = args[1].replace("ref_", "")
-                if inviter != str(m.from_user.id) and str(m.from_user.id) not in users:
-                    add_points(inviter, 20)
-                    if inviter in points:
-                        points[inviter]["referrals"] = points[inviter].get("referrals", 0) + 1
-                        save_json(POINTS_FILE, points)
-                    try:
-                        bot.send_message(int(inviter), f"🎉 **حد دخل من لينكك!**\n\n💰 خدت 20 نقطة\n📊 دعيت {points[inviter].get('referrals', 0)} واحد", reply_markup=main_keyboard(False))
-                    except: pass
-            except: pass
         if BOT_OFF and not is_owner(m):
             bot.reply_to(m, "🔴 البوت مطفي دلوقتي", reply_markup=back_to_main_keyboard()); return
         uid = str(m.from_user.id)
@@ -498,12 +550,12 @@ def start(m):
         if not is_subscribed(m.from_user.id):
             bot.reply_to(m, "👋 أهلاً بيك في بوت التحميل 💙\n\n🔒 **لازم تشترك في القناة الأول**", reply_markup=sub_keyboard(), parse_mode="Markdown"); return
         p = get_points(uid)
-        streak = points.get(uid, {}).get("streak", 0)
-        bot.reply_to(m, f"أهلاً بيك 💙🔥\n**بوت تنزيل الفيديوهات + حفر اسمك**\n\n💰 رصيدك: **{p} نقطة**\n🔥 سلسلة الهدايا: {streak} يوم\n{get_vip_left(uid)}\n\nاختار اللي عايزه من الأزرار 👇", reply_markup=main_keyboard(is_owner(m)), parse_mode="Markdown")
+        vip_txt = f"\n{get_vip_left(uid)}" if is_vip(uid) else ""
+        bot.reply_to(m, f"أهلاً بيك 💙🔥\n**بوت تنزيل الفيديوهات + حفر اسمك**\n\n💰 رصيدك: **{p} نقطة**{vip_txt}\n\nاختار اللي عايزه من الأزرار 👇", reply_markup=main_keyboard(is_owner(m)), parse_mode="Markdown")
     except Exception as e:
         print(f"start error: {e}")
 
-@bot.message_handler(commands=['admin', 'owner', 'panel', 'points', 'daily', 'balance', 'help', 'shop', 'top'])
+@bot.message_handler(commands=['admin', 'owner', 'panel', 'points', 'daily', 'balance', 'help', 'shop'])
 def admin_cmd(m):
     if m.text.startswith('/points') or m.text.startswith('/daily') or m.text.startswith('/balance'):
         bot.reply_to(m, f"💰 رصيدك: **{get_points(m.from_user.id)} نقطة** 💙", reply_markup=points_keyboard(m.from_user.id), parse_mode="Markdown")
@@ -511,34 +563,12 @@ def admin_cmd(m):
     if m.text.startswith('/shop'):
         bot.reply_to(m, "🛒 متجر النقاط", reply_markup=shop_keyboard(m.from_user.id), parse_mode="Markdown")
         return
-    if m.text.startswith('/top'):
-        show_leaderboard(m.chat.id, None)
-        return
     if m.text.startswith('/help'):
-        bot.reply_to(m, "📖 **ازاي تستخدم البوت؟**\n\n📥 تحميل: دوس تحميل > اختار الموقع > ابعت اللينك\n✨ حفر: دوس حفر > اختار ستايل > ابعت الفيديو > اكتب اسمك\n🎁 هدايا: دوس النقاط > خد هدية يومية / أسبوعية\n⭐ شحن: دوس شحن > اختار من 1 لـ 100 نجمة\n👥 دعوة: ابعت لينكك وخد 20 نقطة لكل واحد", reply_markup=main_keyboard(is_owner(m)), parse_mode="Markdown")
+        bot.reply_to(m, "📖 **ازاي تستخدم البوت؟**\n\n📥 تحميل: دوس تحميل > اختار الموقع > ابعت اللينك\n🔓 لينك مشفر: دوس تحميل > لينك مشفر > ابعت الكود المشفر\n✨ حفر: دوس حفر > اختار ستايل > ابعت الفيديو > اكتب اسمك\n🎁 هدايا: دوس النقاط > خد هدية يومية / أسبوعية\n⭐ شحن: دوس شحن > اختار من 1 لـ 100 نجمة\n🛒 متجر: اشتري VIP وستايلات", reply_markup=main_keyboard(is_owner(m)), parse_mode="Markdown")
         return
     if not is_owner(m):
         bot.reply_to(m, "مش ليك 😅", reply_markup=back_to_main_keyboard()); return
     bot.reply_to(m, "👑 **لوحة الأونر**", reply_markup=owner_keyboard(), parse_mode="Markdown")
-
-def show_leaderboard(chat_id, msg_id):
-    sorted_users = sorted(points.items(), key=lambda x: x[1].get("total_earned", 0), reverse=True)[:10]
-    txt = "🏆 **لوحة الصدارة - Top 10**\n\n"
-    medals = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"]
-    for i, (uid2, data) in enumerate(sorted_users):
-        info = users.get(uid2, {})
-        name = info.get("name", "بدون اسم")
-        gold = "👑" if shop_data.get(uid2, {}).get("gold_name") else ""
-        txt += f"{medals[i]} {gold} {name} | @{info.get('username','')} | 💰 {data.get('total_earned', 0)} نقطة\n"
-    if not sorted_users:
-        txt += "لسه مفيش حد 😅"
-    kb = InlineKeyboardMarkup()
-    kb.add(InlineKeyboardButton("👥 دعوة صحابك +20", callback_data="referral"))
-    kb.add(InlineKeyboardButton("🔙 القايمة الرئيسية 💙", callback_data="back_main"))
-    if msg_id:
-        bot.edit_message_text(txt, chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
-    else:
-        bot.send_message(chat_id, txt, reply_markup=kb, parse_mode="Markdown")
 
 @bot.callback_query_handler(func=lambda c: True)
 def callbacks(c):
@@ -546,26 +576,18 @@ def callbacks(c):
     try:
         data = c.data; uid = str(c.from_user.id); chat_id = c.message.chat.id; msg_id = c.message.message_id
         now = time.time()
-        if data == "leaderboard":
-            show_leaderboard(chat_id, msg_id)
-            return
-        if data == "referral":
-            me = bot.get_me()
-            link = f"https://t.me/{me.username}?start=ref_{uid}"
-            refs = points.get(uid, {}).get("referrals", 0)
-            kb = InlineKeyboardMarkup()
-            kb.add(InlineKeyboardButton("📤 شير لينكك", url=f"https://t.me/share/url?url={link}&text=تعالى خد نقاط مجانية وحفر اسمك على الفيديو 💙"))
-            kb.add(InlineKeyboardButton("🔙 القايمة الرئيسية 💙", callback_data="back_main"))
-            bot.edit_message_text(f"👥 **دعوة صحابك**\n\n🔗 لينكك:\n`{link}`\n\n💰 كل واحد يدخل من لينكك = **20 نقطة** ليك\n📊 دعيت: **{refs} واحد**\n💰 كسبت من الدعوات: {refs*20} نقطة\n\nابعت اللينك لصحابك وخد نقاط ببلاش 💙", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
-            return
         if data == "my_balance":
             p = get_points(uid)
             u = points.get(uid, {})
             s = shop_data.get(uid, {})
-            txt = f"💰 **رصيدك**\n\n💙 رصيدك الحالي: **{p} نقطة**\n📊 إجمالي اللي جمعته: {u.get('total_earned', 0)}\n📊 إجمالي اللي صرفته: {u.get('total_spent', 0)}\n🔥 سلسلة الهدايا: {u.get('streak', 0)} يوم\n👥 دعيت: {u.get('referrals', 0)} واحد\n{get_vip_left(uid)}\n"
-            if s.get("pack", 0) > 0: txt += f"📦 باكدج: {s['pack']} حفرة جاهزة\n"
-            if s.get("double_until", 0) > now: txt += "✖️2 مضاعف النقاط شغال\n"
-            txt += "\n✨ الحفر = " + str(engrave_cost(uid)) + " نقطة\n🎁 هدية يومية = +5\n🎁 هدية أسبوعية = +35"
+            txt = f"💰 **رصيدك**\n\n💙 رصيدك الحالي: **{p} نقطة**\n📊 إجمالي اللي جمعته: {u.get('total_earned', 0)}\n📊 إجمالي اللي صرفته: {u.get('total_spent', 0)}\n\n"
+            txt += f"{get_vip_left(uid)}\n"
+            if s.get("pack", 0) > 0: txt += f"📦 باكدج: {s['pack']} حفرة مجانية\n"
+            if s.get("legend"): txt += "🎨 ستايل أسطوري: مفتوح\n"
+            if s.get("no_logo"): txt += "🚫 بدون لوجو: مفتوح\n"
+            if is_double(uid): txt += "✖️2 مضاعف: شغال\n"
+            if is_4k(uid): txt += "📺 4K: شغال\n"
+            txt += f"\n✨ الحفر = {engrave_cost(uid)} نقطة\n🎁 هدية يومية = +{10 if is_double(uid) else 5}\n🎁 هدية أسبوعية = +{70 if is_double(uid) else 35}"
             bot.edit_message_text(txt, chat_id, msg_id, reply_markup=points_keyboard(uid), parse_mode="Markdown")
             return
         if data == "open_points":
@@ -573,51 +595,36 @@ def callbacks(c):
             u = points.get(uid, {})
             daily_left = int((u.get("daily", 0) + 86400 - now) / 3600) if u.get("daily", 0) + 86400 > now else 0
             weekly_left = int((u.get("weekly", 0) + 604800 - now) / 86400) if u.get("weekly", 0) + 604800 > now else 0
-            txt = f"🎁 **النقاط والهدايا 💙**\n\n💰 رصيدك: **{p} نقطة**\n📊 إجمالي اللي جمعته: {u.get('total_earned', 0)}\n🔥 سلسلة الهدايا: {u.get('streak', 0)} يوم\n\n🎁 هدية يومية: +5 نقاط\n"
+            dbl = is_double(uid)
+            txt = f"🎁 **النقاط والهدايا 💙**\n\n💰 رصيدك: **{p} نقطة**\n📊 إجمالي اللي جمعته: {u.get('total_earned', 0)}\n\n🎁 هدية يومية: +{10 if dbl else 5} نقاط\n"
             txt += f"⏰ متاحة بعد: {daily_left} ساعة\n" if daily_left > 0 else "✅ متاحة دلوقتي! دوس عليها 👇\n"
-            txt += f"\n🎁 هدية أسبوعية: +35 نقطة\n"
+            txt += f"\n🎁 هدية أسبوعية: +{70 if dbl else 35} نقطة\n"
             txt += f"⏰ متاحة بعد: {weekly_left} يوم\n" if weekly_left > 0 else "✅ متاحة دلوقتي! دوس عليها 👇\n"
             txt += f"\n✨ حفر الاسم = {engrave_cost(uid)} نقطة\n⭐ 1 نجمة = 10 نقاط"
             bot.edit_message_text(txt, chat_id, msg_id, reply_markup=points_keyboard(uid), parse_mode="Markdown")
             return
         if data == "gift_daily":
-            u = points.get(uid, {"points": 0, "daily": 0, "weekly": 0, "total_earned": 0, "total_spent": 0, "referrals": 0, "streak": 0, "last_daily_date": ""})
+            u = points.get(uid, {"points": 0, "daily": 0, "weekly": 0, "total_earned": 0, "total_spent": 0})
             if now - u.get("daily", 0) < 86400:
                 left = int((u["daily"] + 86400 - now) / 3600)
                 bot.answer_callback_query(c.id, f"❌ لسه فاضل {left} ساعة", show_alert=True); return
-            # سلسلة الهدايا
-            today = datetime.datetime.now().strftime("%Y-%m-%d")
-            yesterday = (datetime.datetime.now() - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
-            if u.get("last_daily_date") == yesterday:
-                u["streak"] = u.get("streak", 0) + 1
-            elif u.get("last_daily_date") == today:
-                u["streak"] = u.get("streak", 0)
-            else:
-                # لو عنده حماية سلسلة متصفرش
-                if not shop_data.get(uid, {}).get("streak_protect"):
-                    u["streak"] = 1
-            u["last_daily_date"] = today
             u["daily"] = now; points[uid] = u
-            is_double = shop_data.get(uid, {}).get("double_until", 0) > now
-            base_gift = 10 if is_double else 5
-            streak_bonus = min(u.get("streak", 1) - 1, 10)  # كل يوم زيادة 1 لحد 10
-            gift = base_gift + streak_bonus
+            gift = 10 if is_double(uid) else 5
             new_total = add_points(uid, gift)
-            bot.answer_callback_query(c.id, f"✅ خدت {gift} نقطة! 💙", show_alert=True)
+            bot.answer_callback_query(c.id, f"✅ خدت {gift} نقاط! 💙", show_alert=True)
             kb = InlineKeyboardMarkup()
             kb.add(InlineKeyboardButton("🎁 خد الهدية الأسبوعية كمان", callback_data="gift_weekly"))
             kb.add(InlineKeyboardButton("✨ احفر اسمك دلوقتي", callback_data="open_engrave"))
             kb.add(InlineKeyboardButton("🔙 القايمة الرئيسية 💙", callback_data="back_main"))
-            bot.edit_message_text(f"🎁 **مبروك! خدت هدية يومية 💙**\n\n+{gift} نقطة (أساسي {base_gift} + بونص سلسلة {streak_bonus})\n🔥 سلسلتك: {u.get('streak', 1)} يوم\n💰 رصيدك: **{new_total} نقطة**\n\nتعالى بكرة خد تاني!", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
+            bot.edit_message_text(f"🎁 **مبروك! خدت هدية يومية 💙**\n\n+{gift} نقاط\n💰 رصيدك: **{new_total} نقطة**", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
             return
         if data == "gift_weekly":
-            u = points.get(uid, {"points": 0, "daily": 0, "weekly": 0, "total_earned": 0, "total_spent": 0, "referrals": 0, "streak": 0, "last_daily_date": ""})
+            u = points.get(uid, {"points": 0, "daily": 0, "weekly": 0, "total_earned": 0, "total_spent": 0})
             if now - u.get("weekly", 0) < 604800:
                 left = int((u["weekly"] + 604800 - now) / 86400)
                 bot.answer_callback_query(c.id, f"❌ لسه فاضل {left} يوم", show_alert=True); return
             u["weekly"] = now; points[uid] = u
-            is_double = shop_data.get(uid, {}).get("double_until", 0) > now
-            gift = 70 if is_double else 35
+            gift = 70 if is_double(uid) else 35
             new_total = add_points(uid, gift)
             bot.answer_callback_query(c.id, f"✅ خدت {gift} نقطة! 💙", show_alert=True)
             kb = InlineKeyboardMarkup()
@@ -626,14 +633,14 @@ def callbacks(c):
             bot.edit_message_text(f"🎁 **مبروك! خدت هدية أسبوعية 💙**\n\n+{gift} نقطة\n💰 رصيدك: **{new_total} نقطة**", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
             return
         if data == "open_stars":
-            bot.edit_message_text("⭐ **شحن نقاط بالنجوم 💙**\n\nمن 1 نجمة لحد 100 نجمة\n\n⭐ 1 نجمة = 10 نقاط\n⭐ 10 نجوم = 100 نقطة = حفرة واحدة ✨\n⭐ 100 نجمة = 1000 نقطة = 10 حفرات ✨\n\nاختار عدد النجوم من الأزرار 👇", chat_id, msg_id, reply_markup=stars_keyboard(), parse_mode="Markdown")
+            bot.edit_message_text("⭐ **شحن نقاط بالنجوم 💙**\n\nمن 1 نجمة لحد 100 نجمة\n\n⭐ 1 نجمة = 10 نقاط\n⭐ 10 نجوم = 100 نقطة = حفرة واحدة ✨\n⭐ 100 نجمة = 1000 نقطة", chat_id, msg_id, reply_markup=stars_keyboard(), parse_mode="Markdown")
             return
         if data == "buy_custom":
             waiting[c.from_user.id] = "custom_stars"
             kb = InlineKeyboardMarkup()
             kb.add(InlineKeyboardButton("❌ الغاء", callback_data="open_stars"))
             kb.add(InlineKeyboardButton("🔙 القايمة الرئيسية 💙", callback_data="back_main"))
-            bot.edit_message_text("✍️ **اكتب عدد النجوم اللي عايز تشحن بيها**\n\nمن **1** لحد **100** نجمة\n\nمثال: اكتب `7` هتشحن 7 نجوم = 70 نقطة\nمثال: اكتب `100` هتشحن 100 نجمة = 1000 نقطة", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
+            bot.edit_message_text("✍️ **اكتب عدد النجوم اللي عايز تشحن بيها**\n\nمن **1** لحد **100** نجمة", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
             return
         if data.startswith("buy_"):
             try:
@@ -646,38 +653,32 @@ def callbacks(c):
             try:
                 bot.send_invoice(chat_id, title=f"شحن {amount_points} نقطة 💙", description=f"هتدفع {stars} نجمة وهتاخد {amount_points} نقطة", invoice_payload=f"buy_{stars}", provider_token="", currency="XTR", prices=prices)
             except:
-                bot.send_message(chat_id, f"❌ الشحن بالنجوم مش متفعل\nكلم الأونر @TRAN_5 يفعله من @BotFather", reply_markup=stars_keyboard())
+                bot.send_message(chat_id, "❌ الشحن بالنجوم مش متفعل\nكلم الأونر @TRAN_5 يفعله من @BotFather", reply_markup=stars_keyboard())
             return
-        # ===== متجر =====
         if data == "open_shop":
             p = get_points(uid)
-            txt = f"🛒 **متجر النقاط 🛍️**\n\n💰 رصيدك: **{p} نقطة**\n{get_vip_left(uid)}\n\n👑 VIP: الحفر بـ 50 بدل 100\n🎨 أسطوري: ستايل خامس فخم\n🚫 بدون لوجو: اسمك بس\n✖️2 مضاعف: هديتك تتضاعف\n📺 4K: تحميل بجودة عالية\n🎵 أغنية: أغنية على الفيديو\n👑 ذهبي: اسمك ذهبي\n📦 باكدج: 3 حفرات بسعر 2.5\n\nاختار اللي عايز تشتريه 👇"
+            txt = f"🛒 **متجر النقاط 🛍️**\n\n💰 رصيدك: **{p} نقطة**\n{get_vip_left(uid)}\n\n👑 VIP: الحفر بـ 50 بدل 100\n🎨 أسطوري: ستايل خامس فخم\n🚫 بدون لوجو: اسمك بس\n✖️2 مضاعف: هديتك تتضاعف\n📺 4K: تحميل بجودة عالية\n🎵 حفر + أغنية\n👑 اسم ذهبي\n📦 باكدج 3 حفرات\n\nاختار اللي عايز تشتريه 👇"
             bot.edit_message_text(txt, chat_id, msg_id, reply_markup=shop_keyboard(uid), parse_mode="Markdown")
             return
         if data == "shop_vip7":
             if get_points(uid) < 500:
                 bot.answer_callback_query(c.id, "❌ محتاج 500 نقطة", show_alert=True); return
-            old = shop_data.get(uid, {}).get("vip_until", 0)
-            base = max(old, now)
             if uid not in shop_data: shop_data[uid] = {}
-            shop_data[uid]["vip_until"] = base + 7*86400
+            shop_data[uid]["vip_until"] = max(shop_data[uid].get("vip_until", 0), now) + 7*86400
             save_shop()
             new_total = add_points(uid, -500)
             bot.answer_callback_query(c.id, "✅ بقيت VIP أسبوع! 👑", show_alert=True)
-            bot.edit_message_text(f"🎉 **مبروك بقيت VIP 👑**\n\n✅ الحفر بـ 50 نقطة بدل 100\n✅ لمدة 7 أيام\n💰 رصيدك: {new_total}", chat_id, msg_id, reply_markup=shop_keyboard(uid), parse_mode="Markdown")
-            log_to_channel(f"👑 **واحد اشترى VIP أسبوع**\n🔗 @{c.from_user.username} | `{uid}`")
+            bot.edit_message_text(f"🎉 **مبروك بقيت VIP 👑**\n\n✅ الحفر بـ 50 لمدة 7 أيام\n💰 رصيدك: {new_total}", chat_id, msg_id, reply_markup=shop_keyboard(uid), parse_mode="Markdown")
             return
         if data == "shop_vip30":
             if get_points(uid) < 1500:
                 bot.answer_callback_query(c.id, "❌ محتاج 1500 نقطة", show_alert=True); return
-            old = shop_data.get(uid, {}).get("vip_until", 0)
-            base = max(old, now)
             if uid not in shop_data: shop_data[uid] = {}
-            shop_data[uid]["vip_until"] = base + 30*86400
+            shop_data[uid]["vip_until"] = max(shop_data[uid].get("vip_until", 0), now) + 30*86400
             save_shop()
             new_total = add_points(uid, -1500)
             bot.answer_callback_query(c.id, "✅ بقيت VIP شهر! 👑", show_alert=True)
-            bot.edit_message_text(f"🎉 **مبروك بقيت VIP شهر 👑**\n\n✅ الحفر بـ 50 نقطة لمدة 30 يوم\n💰 رصيدك: {new_total}", chat_id, msg_id, reply_markup=shop_keyboard(uid), parse_mode="Markdown")
+            bot.edit_message_text(f"🎉 **مبروك بقيت VIP شهر 👑**\n\n💰 رصيدك: {new_total}", chat_id, msg_id, reply_markup=shop_keyboard(uid), parse_mode="Markdown")
             return
         if data == "shop_legend":
             if shop_data.get(uid, {}).get("legend"):
@@ -688,11 +689,11 @@ def callbacks(c):
             shop_data[uid]["legend"] = True
             save_shop()
             new_total = add_points(uid, -250)
-            bot.answer_callback_query(c.id, "✅ فتحت الأسطوري!", show_alert=True)
+            bot.answer_callback_query(c.id, "✅ فتحت الستايل الأسطوري!", show_alert=True)
             kb = InlineKeyboardMarkup()
             kb.add(InlineKeyboardButton("✨ جربه دلوقتي", callback_data="open_engrave"))
             kb.add(InlineKeyboardButton("🔙 المتجر", callback_data="open_shop"))
-            bot.edit_message_text(f"🎨 **فتحت الستايل الأسطوري!**\n\nستايل ذهبي + أحمر ناري فخم\n💰 رصيدك: {new_total}", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
+            bot.edit_message_text(f"🎨 **فتحت الستايل الأسطوري!**\n\n💰 رصيدك: {new_total}", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
             return
         if data == "shop_nologo":
             if shop_data.get(uid, {}).get("no_logo"):
@@ -703,8 +704,8 @@ def callbacks(c):
             shop_data[uid]["no_logo"] = True
             save_shop()
             new_total = add_points(uid, -200)
-            bot.answer_callback_query(c.id, "✅ فتحت بدون لوجو!", show_alert=True)
-            bot.edit_message_text(f"🚫 **فتحت حفر بدون لوجو!**\n\nدلوقتي الفيديو هيكون باسمك بس\n💰 رصيدك: {new_total}", chat_id, msg_id, reply_markup=shop_keyboard(uid), parse_mode="Markdown")
+            bot.answer_callback_query(c.id, "✅ فتحت حفر بدون لوجو!", show_alert=True)
+            bot.edit_message_text(f"🚫 **فتحت حفر بدون لوجو!**\n\n💰 رصيدك: {new_total}", chat_id, msg_id, reply_markup=shop_keyboard(uid), parse_mode="Markdown")
             return
         if data == "shop_double":
             if get_points(uid) < 400:
@@ -714,7 +715,7 @@ def callbacks(c):
             save_shop()
             new_total = add_points(uid, -400)
             bot.answer_callback_query(c.id, "✅ فعلت المضاعف!", show_alert=True)
-            bot.edit_message_text(f"✖️2 **فعلت مضاعف النقاط!**\n\n🎁 هديتك اليومية بقت 10 بدل 5\n🎁 الأسبوعية بقت 70 بدل 35\n⏰ لمدة 7 أيام\n💰 رصيدك: {new_total}", chat_id, msg_id, reply_markup=shop_keyboard(uid), parse_mode="Markdown")
+            bot.edit_message_text(f"✖️2 **فعلت مضاعف النقاط!**\n\n💰 رصيدك: {new_total}", chat_id, msg_id, reply_markup=shop_keyboard(uid), parse_mode="Markdown")
             return
         if data == "shop_4k":
             if get_points(uid) < 600:
@@ -724,7 +725,7 @@ def callbacks(c):
             save_shop()
             new_total = add_points(uid, -600)
             bot.answer_callback_query(c.id, "✅ فعلت 4K!", show_alert=True)
-            bot.edit_message_text(f"📺 **فعلت تحميل 4K!**\n\nتحميلك هيبقى بجودة 4K لمدة 30 يوم\n💰 رصيدك: {new_total}", chat_id, msg_id, reply_markup=shop_keyboard(uid), parse_mode="Markdown")
+            bot.edit_message_text(f"📺 **فعلت تحميل 4K!**\n\n💰 رصيدك: {new_total}", chat_id, msg_id, reply_markup=shop_keyboard(uid), parse_mode="Markdown")
             return
         if data == "shop_song":
             if get_points(uid) < 150:
@@ -732,7 +733,7 @@ def callbacks(c):
             waiting[c.from_user.id] = "shop_song_video"
             kb = InlineKeyboardMarkup()
             kb.add(InlineKeyboardButton("❌ الغاء", callback_data="open_shop"))
-            bot.edit_message_text("🎵 **حفر + أغنية**\n\nابعت الفيديو اللي عايز تحفر عليه + أغنية\n\nالسعر: 150 نقطة", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
+            bot.edit_message_text("🎵 **حفر + أغنية**\n\nابعت الفيديو اللي عايز تحفر عليه\n\nالسعر: 150 نقطة", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
             return
         if data == "shop_goldname":
             if shop_data.get(uid, {}).get("gold_name"):
@@ -744,7 +745,7 @@ def callbacks(c):
             save_shop()
             new_total = add_points(uid, -1000)
             bot.answer_callback_query(c.id, "✅ اسمك بقى ذهبي!", show_alert=True)
-            bot.edit_message_text(f"👑 **اسمك بقى ذهبي!**\n\nدلوقتي اسمك هيظهر 👑 في القايمة\n💰 رصيدك: {new_total}", chat_id, msg_id, reply_markup=shop_keyboard(uid), parse_mode="Markdown")
+            bot.edit_message_text(f"👑 **اسمك بقى ذهبي!**\n\n💰 رصيدك: {new_total}", chat_id, msg_id, reply_markup=shop_keyboard(uid), parse_mode="Markdown")
             return
         if data == "shop_pack":
             if get_points(uid) < 250:
@@ -754,7 +755,7 @@ def callbacks(c):
             save_shop()
             new_total = add_points(uid, -250)
             bot.answer_callback_query(c.id, "✅ خدت 3 حفرات!", show_alert=True)
-            bot.edit_message_text(f"📦 **خدت باكدج 3 حفرات!**\n\nعندك دلوقتي {shop_data[uid]['pack']} حفرة مجانية\n💰 رصيدك: {new_total}", chat_id, msg_id, reply_markup=shop_keyboard(uid), parse_mode="Markdown")
+            bot.edit_message_text(f"📦 **خدت باكدج 3 حفرات!**\n\nعندك {shop_data[uid]['pack']} حفرة مجانية\n💰 رصيدك: {new_total}", chat_id, msg_id, reply_markup=shop_keyboard(uid), parse_mode="Markdown")
             return
         if data == "shop_remind":
             if shop_data.get(uid, {}).get("remind"):
@@ -766,45 +767,7 @@ def callbacks(c):
             save_shop()
             new_total = add_points(uid, -100)
             bot.answer_callback_query(c.id, "✅ فعلت التنبيه!", show_alert=True)
-            bot.edit_message_text(f"🔔 **فعلت تنبيه الهدية!**\n\nهنفكرك كل يوم تاخد هديتك\n💰 رصيدك: {new_total}", chat_id, msg_id, reply_markup=shop_keyboard(uid), parse_mode="Markdown")
-            return
-        if data == "shop_protect":
-            if shop_data.get(uid, {}).get("streak_protect"):
-                bot.answer_callback_query(c.id, "عندك أصلاً ✅", show_alert=True); return
-            if get_points(uid) < 150:
-                bot.answer_callback_query(c.id, "❌ محتاج 150 نقطة", show_alert=True); return
-            if uid not in shop_data: shop_data[uid] = {}
-            shop_data[uid]["streak_protect"] = True
-            save_shop()
-            new_total = add_points(uid, -150)
-            bot.answer_callback_query(c.id, "✅ فعلت الحماية!", show_alert=True)
-            bot.edit_message_text(f"🛡️ **فعلت حماية السلسلة!**\n\nلو نسيت يوم، سلسلتك مش هتتصفر\n💰 رصيدك: {new_total}", chat_id, msg_id, reply_markup=shop_keyboard(uid), parse_mode="Markdown")
-            return
-        if data == "shop_luck":
-            if get_points(uid) < 50:
-                bot.answer_callback_query(c.id, "❌ محتاج 50 نقطة", show_alert=True); return
-            new_total = add_points(uid, -50)
-            # حظ: 40% يخسر، 30% ياخد 50، 20% ياخد 150، 10% ياخد 500
-            r = random.randint(1, 100)
-            if r <= 40:
-                win = 0
-                txt = "😢 **خسرت!**\n\nمكسبتش حاجة المرة دي\nجرب تاني حظك هيتظبط"
-            elif r <= 70:
-                win = 50
-                txt = "😐 **كسبت 50 نقطة**\n\nرجعت فلوسك"
-            elif r <= 90:
-                win = 150
-                txt = "🎉 **كسبت 150 نقطة!**\n\nمبروك كسبت 3 أضعاف"
-            else:
-                win = 500
-                txt = "🔥🔥 **كسبت 500 نقطة!!!**\n\nيا وحش! كسبت الجاكبوت"
-            if win > 0:
-                new_total = add_points(uid, win)
-            bot.answer_callback_query(c.id, f"🎲 {txt[:20]}", show_alert=True)
-            kb = InlineKeyboardMarkup()
-            kb.add(InlineKeyboardButton("🎲 العب تاني - 50 نقطة", callback_data="shop_luck"))
-            kb.add(InlineKeyboardButton("🛒 المتجر", callback_data="open_shop"))
-            bot.edit_message_text(f"🎲 **حظك اليوم**\n\n{txt}\n\n💰 رصيدك: {new_total} نقطة", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
+            bot.edit_message_text(f"🔔 **فعلت تنبيه الهدية!**\n\n💰 رصيدك: {new_total}", chat_id, msg_id, reply_markup=shop_keyboard(uid), parse_mode="Markdown")
             return
         if data == "shop_fast":
             if get_points(uid) < 300:
@@ -813,16 +776,15 @@ def callbacks(c):
             shop_data[uid]["fast_until"] = max(shop_data[uid].get("fast_until", 0), now) + 7*86400
             save_shop()
             new_total = add_points(uid, -300)
-            bot.answer_callback_query(c.id, "✅ فعلت السريع!", show_alert=True)
-            bot.edit_message_text(f"⚡ **فعلت التحميل السريع!**\n\nتحميلك أولوية 7 أيام\n💰 رصيدك: {new_total}", chat_id, msg_id, reply_markup=shop_keyboard(uid), parse_mode="Markdown")
+            bot.answer_callback_query(c.id, "✅ فعلت التحميل السريع!", show_alert=True)
+            bot.edit_message_text(f"⚡ **فعلت التحميل السريع!**\n\n💰 رصيدك: {new_total}", chat_id, msg_id, reply_markup=shop_keyboard(uid), parse_mode="Markdown")
             return
         if data == "shop_gift":
             waiting[c.from_user.id] = "shop_gift"
             kb = InlineKeyboardMarkup()
             kb.add(InlineKeyboardButton("❌ الغاء", callback_data="open_shop"))
-            bot.edit_message_text("🎁 **ابعت هدية لصاحبك**\n\nابعت ايدي صاحبك\n\nهيوصله 100 نقطة من رصيدك\nمثال: `123456789`", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
+            bot.edit_message_text("🎁 **ابعت هدية لصاحبك**\n\nابعت ايدي صاحبك\n\nهيوصله 100 نقطة من رصيدك", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
             return
-        # ===== حفر =====
         if data == "open_engrave":
             cost = engrave_cost(uid)
             p = get_points(uid)
@@ -832,30 +794,29 @@ def callbacks(c):
                 return
             if p < cost:
                 kb = InlineKeyboardMarkup()
-                kb.add(InlineKeyboardButton("🎁 خد هدية يومية +5", callback_data="gift_daily"))
-                kb.add(InlineKeyboardButton("🎁 خد هدية أسبوعية +35", callback_data="gift_weekly"))
+                kb.add(InlineKeyboardButton("🎁 خد هدية يومية", callback_data="gift_daily"))
                 kb.add(InlineKeyboardButton("⭐ اشحن بالنجوم (1-100)", callback_data="open_stars"))
+                kb.add(InlineKeyboardButton("🛒 متجر النقاط", callback_data="open_shop"))
                 kb.add(InlineKeyboardButton("🔙 القايمة الرئيسية 💙", callback_data="back_main"))
-                bot.edit_message_text(f"❌ **رصيدك مش كفاية! 💙**\n\n💰 رصيدك: **{p} نقطة**\n✨ الحفر محتاج: **{cost} نقطة**\n\nناقصك {cost-p} نقطة\n\n🎁 خد هدية أو اشحن 👇\n⭐ 1 نجمة = 10 نقاط", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
+                bot.edit_message_text(f"❌ **رصيدك مش كفاية! 💙**\n\n💰 رصيدك: **{p} نقطة**\n✨ الحفر محتاج: **{cost} نقطة**", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
                 return
-            bot.edit_message_text(f"✨ **حفر اسمك على الفيديو 💙**\n\nاختار ستايل الحفر:\n\n🎨 كلاسيك / 🔥 ناري / 💎 ذهبي / 🌈 ملون / 👑 أسطوري\n\nالسعر: **{cost} نقطة**\nرصيدك: **{p} نقطة**", chat_id, msg_id, reply_markup=engrave_keyboard_for_user(uid), parse_mode="Markdown")
+            bot.edit_message_text(f"✨ **حفر اسمك على الفيديو 💙**\n\nاختار ستايل الحفر\n\nالسعر: **{cost} نقطة**\nرصيدك: **{p} نقطة**", chat_id, msg_id, reply_markup=engrave_keyboard_for_user(uid), parse_mode="Markdown")
             return
         if data == "cancel_engrave":
             waiting.pop(c.from_user.id, None)
-            bot.edit_message_text("❌ **تم الغاء الحفر**\n\nماتخصمش منك حاجة 💙", chat_id, msg_id, reply_markup=main_keyboard(c.from_user.username == OWNER), parse_mode="Markdown")
+            bot.edit_message_text("❌ **تم الغاء الحفر**", chat_id, msg_id, reply_markup=main_keyboard(c.from_user.username == OWNER), parse_mode="Markdown")
             return
         if data.startswith("engrave_"):
             style = data.replace("engrave_", "")
             if style == "legend" and not shop_data.get(uid, {}).get("legend"):
-                bot.answer_callback_query(c.id, "❌ اشتري الأسطوري الأول من المتجر 250", show_alert=True)
+                bot.answer_callback_query(c.id, "🔒 اشتري الستايل الأسطوري الأول", show_alert=True)
                 bot.edit_message_text("🔒 **الستايل الأسطوري مقفول**\n\nاشتريه من المتجر بـ 250 نقطة", chat_id, msg_id, reply_markup=shop_keyboard(uid), parse_mode="Markdown")
                 return
             waiting[c.from_user.id] = f"engrave_video_{style}"
-            cost = engrave_cost(uid)
-            bot.edit_message_text(f"🎬 **ابعت الفيديو اللي عايز تحفر اسمك عليه**\n\nابعت فيديو من موبايلك (مش لينك)\n\nالسعر: {cost} نقطة هيتخصم بعد الحفر", chat_id, msg_id, reply_markup=engrave_wait_keyboard(), parse_mode="Markdown")
+            bot.edit_message_text("🎬 **ابعت الفيديو اللي عايز تحفر اسمك عليه**", chat_id, msg_id, reply_markup=engrave_wait_keyboard(), parse_mode="Markdown")
             return
         if data == "open_download":
-            bot.edit_message_text("📥 **اختار الموقع اللي عايز تحمل منه:**\n\nدوس على الموقع وبعدين ابعت اللينك بتاعه 👇", chat_id, msg_id, reply_markup=download_menu_keyboard(), parse_mode="Markdown")
+            bot.edit_message_text("📥 **اختار الموقع اللي عايز تحمل منه:**\n\nدوس على الموقع وبعدين ابعت اللينك\n🔓 لو اللينك مشفر دوس على لينك مشفر", chat_id, msg_id, reply_markup=download_menu_keyboard(), parse_mode="Markdown")
             return
         if data in SITES:
             site = SITES[data]
@@ -863,7 +824,10 @@ def callbacks(c):
             kb = InlineKeyboardMarkup()
             kb.add(InlineKeyboardButton("❌ الغاء", callback_data="open_download"))
             kb.add(InlineKeyboardButton("🔙 القايمة الرئيسية 💙", callback_data="back_main"))
-            bot.edit_message_text(f"{site['emoji']} **تحميل من {site['name']}**\n\nابعت دلوقتي لينك {site['name']} اللي عايز تحمله", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
+            if data == "dl_encrypted":
+                bot.edit_message_text("🔓 **تحميل لينك مشفر**\n\nابعت دلوقتي الكود المشفر\n\nيدعم:\n- Base64\n- Hex\n- URL Encode\n- لينك مختصر bit.ly / t.co\n\nمثال Base64:\n`aHR0cHM6Ly92bS50aWt0b2suY29tL...`", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
+            else:
+                bot.edit_message_text(f"{site['emoji']} **تحميل من {site['name']}**\n\nابعت دلوقتي لينك {site['name']}", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
             return
         if data == "check_sub":
             if uid in banned:
@@ -875,12 +839,12 @@ def callbacks(c):
                 bot.send_message(chat_id, "❌ **لسه مشتركتش في القناة**", reply_markup=sub_keyboard(), parse_mode="Markdown")
             return
         if data == "how":
-            bot.edit_message_text("📖 **ازاي تستخدم البوت؟ 💙**\n\n📥 **تحميل:**\n1- دوس 📥 تحميل فيديو\n2- اختار الموقع\n3- ابعت لينك الفيديو\n\n✨ **حفر اسمك:**\n1- دوس ✨ حفر اسمك\n2- اختار ستايل\n3- ابعت الفيديو + اكتب اسمك\n4- هيتخصم نقاط\n\n🎁 **نقاط مجانية:**\n- هدية يومية +5 كل 24 ساعة\n- هدية أسبوعية +35 كل 7 أيام\n- دعوة صحابك +20 لكل واحد\n\n⭐ **شحن:**\n- من 1 لـ 100 نجمة\n- 1 نجمة = 10 نقاط\n\n🛒 **متجر:**\n- VIP، أسطوري، بدون لوجو، مضاعف، 4K، حظ، باكدج، والمزيد", chat_id, msg_id, reply_markup=main_keyboard(c.from_user.username == OWNER), parse_mode="Markdown")
+            bot.edit_message_text("📖 **ازاي تستخدم البوت؟ 💙**\n\n📥 **تحميل:** دوس تحميل > اختار الموقع > ابعت اللينك\n🔓 **مشفر:** دوس تحميل > لينك مشفر > ابعت الكود\n✨ **حفر:** دوس حفر > اختار ستايل > ابعت الفيديو > اكتب اسمك\n🎁 **نقاط:** هدية يومية +5 / أسبوعية +35\n⭐ **شحن:** من 1 لـ 100 نجمة\n🛒 **متجر:** VIP وستايلات", chat_id, msg_id, reply_markup=main_keyboard(c.from_user.username == OWNER), parse_mode="Markdown")
             return
         if data == "back_main":
             waiting.pop(c.from_user.id, None)
             p = get_points(uid)
-            bot.edit_message_text(f"أهلاً بيك 💙🔥\n**بوت تنزيل الفيديوهات + حفر اسمك**\n\n💰 رصيدك: **{p} نقطة**\n\nاختار اللي عايزه من الأزرار 👇", chat_id, msg_id, reply_markup=main_keyboard(c.from_user.username == OWNER), parse_mode="Markdown")
+            bot.edit_message_text(f"أهلاً بيك 💙🔥\n**بوت تنزيل الفيديوهات + حفر اسمك**\n\n💰 رصيدك: **{p} نقطة**", chat_id, msg_id, reply_markup=main_keyboard(c.from_user.username == OWNER), parse_mode="Markdown")
             return
         if data == "owner_panel":
             if c.from_user.username != OWNER:
@@ -911,31 +875,31 @@ def callbacks(c):
             waiting[c.from_user.id] = "add_all"
             kb = InlineKeyboardMarkup()
             kb.add(InlineKeyboardButton("❌ الغاء", callback_data="owner_panel"))
-            bot.edit_message_text("🎁 **اضافة نقاط للكل**\n\nابعت عدد النقاط اللي عايز تضيفها لكل المستخدمين\n\nمثال: `50`", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
+            bot.edit_message_text("🎁 **اضافة نقاط للكل**\n\nابعت عدد النقاط\nمثال: `50`", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
             return
         if data == "owner_reset_all":
             if c.from_user.username != OWNER: return
             kb = InlineKeyboardMarkup(row_width=2)
             kb.add(InlineKeyboardButton("✅ ايوه صفر الكل", callback_data="confirm_reset_all"))
             kb.add(InlineKeyboardButton("❌ لا، الغاء", callback_data="owner_panel"))
-            bot.edit_message_text(f"⚠️ **متأكد؟**\n\nهتصفر نقاط **كل المستخدمين** وتبقى 0\n\nالعدد: {len(users)} واحد", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
+            bot.edit_message_text(f"⚠️ **متأكد؟**\n\nهتصفر نقاط **كل المستخدمين**", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
             return
         if data == "confirm_reset_all":
             if c.from_user.username != OWNER: return
             for uid2 in list(points.keys()):
                 points[uid2]["points"] = 0
             save_json(POINTS_FILE, points)
-            log_to_channel(f"♻️ **الأونر صفر نقاط الكل**\n\n👥 العدد: {len(users)}")
+            log_to_channel(f"♻️ **الأونر صفر نقاط الكل**")
             kb = InlineKeyboardMarkup()
             kb.add(InlineKeyboardButton("🔙 لوحة الأونر", callback_data="owner_panel"))
-            bot.edit_message_text("✅ **تم تصفير نقاط الكل**\n\nكل الناس بقى رصيدها 0 نقطة 💙", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
+            bot.edit_message_text("✅ **تم تصفير نقاط الكل**", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
             return
         if data == "owner_reset_one":
             if c.from_user.username != OWNER: return
             waiting[c.from_user.id] = "reset_one"
             kb = InlineKeyboardMarkup()
             kb.add(InlineKeyboardButton("❌ الغاء", callback_data="owner_panel"))
-            bot.edit_message_text("♻️ **تصفير نقاط واحد**\n\nابعت ايدي الشخص اللي عايز تصفر نقاطه", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
+            bot.edit_message_text("♻️ **تصفير نقاط واحد**\n\nابعت ايدي الشخص", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
             return
         if data.startswith("confirm_reset_one_"):
             if c.from_user.username != OWNER: return
@@ -945,12 +909,12 @@ def callbacks(c):
                 save_json(POINTS_FILE, points)
             log_to_channel(f"♻️ **الأونر صفر نقاط واحد**\n\n🆔 لـ: `{target}`")
             try:
-                bot.send_message(int(target), "♻️ **الأونر صفر نقاطك**\n\nرصيدك بقى 0 نقطة\n\nخد هدية يومية واجمع تاني 💙", reply_markup=main_keyboard(False))
+                bot.send_message(int(target), "♻️ **الأونر صفر نقاطك**\n\nرصيدك بقى 0 نقطة", reply_markup=main_keyboard(False))
             except: pass
             kb = InlineKeyboardMarkup()
             kb.add(InlineKeyboardButton("♻️ صفر واحد تاني", callback_data="owner_reset_one"))
             kb.add(InlineKeyboardButton("🔙 لوحة الأونر", callback_data="owner_panel"))
-            bot.edit_message_text(f"✅ **تم تصفير نقاط** `{target}`\n\nرصيده بقى 0 💙", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
+            bot.edit_message_text(f"✅ **تم تصفير نقاط** `{target}`", chat_id, msg_id, reply_markup=kb, parse_mode="Markdown")
             return
         if data == "owner_ban":
             if c.from_user.username != OWNER: return
@@ -977,18 +941,18 @@ def callbacks(c):
             total_points = sum([points.get(u, {}).get("points", 0) for u in users])
             total_earned = sum([points.get(u, {}).get("total_earned", 0) for u in users])
             vip_count = sum(1 for u in users if is_vip(u))
-            bot.edit_message_text(f"📊 **احصائيات 💙**\n\nحالة البوت: {status}\n👥 المستخدمين: {len(users)}\n💰 إجمالي النقاط الحالية: {total_points}\n🎁 إجمالي اللي اتوزع: {total_earned}\n👑 VIP: {vip_count} واحد\n🚫 المحظورين: {len(banned)}", chat_id, msg_id, reply_markup=back_to_owner_keyboard(), parse_mode="Markdown")
+            bot.edit_message_text(f"📊 **احصائيات 💙**\n\nحالة البوت: {status}\n👥 المستخدمين: {len(users)}\n👑 VIP: {vip_count}\n💰 إجمالي النقاط: {total_points}\n🎁 إجمالي اللي اتوزع: {total_earned}\n🚫 المحظورين: {len(banned)}", chat_id, msg_id, reply_markup=back_to_owner_keyboard(), parse_mode="Markdown")
             return
         if data == "owner_off":
             if c.from_user.username != OWNER: return
             BOT_OFF = True
-            log_to_channel(f"🔴 **البوت اتطفى**")
+            log_to_channel("🔴 **البوت اتطفى**")
             bot.edit_message_text("🔴 **البوت اتطفى**", chat_id, msg_id, reply_markup=owner_keyboard(), parse_mode="Markdown")
             return
         if data == "owner_on":
             if c.from_user.username != OWNER: return
             BOT_OFF = False
-            log_to_channel(f"🟢 **البوت اشتغل تاني**")
+            log_to_channel("🟢 **البوت اشتغل تاني**")
             bot.edit_message_text("🟢 **البوت اشتغل تاني**", chat_id, msg_id, reply_markup=owner_keyboard(), parse_mode="Markdown")
             return
     except Exception as e:
@@ -1000,22 +964,27 @@ def handle_video(m):
         uid = str(m.from_user.id)
         if uid in banned:
             bot.reply_to(m, BANNED_MSG, reply_markup=banned_keyboard(), parse_mode="Markdown"); return
-        if m.from_user.id in waiting and isinstance(waiting[m.from_user.id], str) and (waiting[m.from_user.id].startswith("engrave_video_") or waiting[m.from_user.id] == "shop_song_video"):
-            is_song = waiting[m.from_user.id] == "shop_song_video"
-            style = "classic" if is_song else waiting[m.from_user.id].replace("engrave_video_", "")
-            cost = 150 if is_song else engrave_cost(uid)
-            if get_points(uid) < cost and not (not is_song and shop_data.get(uid, {}).get("pack", 0) > 0):
+        if m.from_user.id in waiting and waiting[m.from_user.id] == "shop_song_video":
+            if get_points(uid) < 150:
+                bot.reply_to(m, "❌ رصيدك مش كفاية! محتاج 150 نقطة", reply_markup=shop_keyboard(uid)); return
+            waiting[m.from_user.id] = f"shop_song_name_{m.video.file_id if m.video else m.document.file_id}"
+            bot.reply_to(m, "✍️ **اكتب الاسم اللي عايز تحفره**", parse_mode="Markdown")
+            return
+        if m.from_user.id in waiting and isinstance(waiting[m.from_user.id], str) and waiting[m.from_user.id].startswith("engrave_video_"):
+            style = waiting[m.from_user.id].replace("engrave_video_", "")
+            cost = engrave_cost(uid)
+            if get_points(uid) < cost:
                 bot.reply_to(m, f"❌ رصيدك مش كفاية! محتاج {cost} نقطة", reply_markup=points_keyboard(uid)); return
-            waiting[m.from_user.id] = f"engrave_name_{style}_{m.video.file_id if m.video else m.document.file_id}_{'song' if is_song else 'normal'}"
+            waiting[m.from_user.id] = f"engrave_name_{style}_{m.video.file_id if m.video else m.document.file_id}"
             kb = InlineKeyboardMarkup()
             kb.add(InlineKeyboardButton("❌ الغاء الحفر", callback_data="cancel_engrave"))
-            bot.reply_to(m, "✍️ **اكتب الاسم اللي عايز تحفره على الفيديو**\n\nمثال: `TRAN` أو `عہدي`", reply_markup=kb, parse_mode="Markdown")
+            bot.reply_to(m, "✍️ **اكتب الاسم اللي عايز تحفره على الفيديو**\n\nمثال: `TRAN`", reply_markup=kb, parse_mode="Markdown")
             return
         bot.reply_to(m, "ابعت فيديو من قسم ✨ حفر اسمك الأول", reply_markup=main_keyboard(is_owner(m)))
     except Exception as e:
         print(f"video error: {e}")
 
-@bot.message_handler(func=lambda m: m.text and ("http" in m.text or "tiktok" in m.text or "instagram" in m.text or "youtu" in m.text or "facebook" in m.text or "fb.watch" in m.text or "bit.ly" in m.text or "t.co" in m.text))
+@bot.message_handler(func=lambda m: m.text and (len(m.text.strip()) > 15 and ("http" in m.text or "tiktok" in m.text or "instagram" in m.text or "youtu" in m.text or "facebook" in m.text or "fb.watch" in m.text or "bit.ly" in m.text or "t.co" in m.text or "tinyurl" in m.text or re.match(r'^[A-Za-z0-9+/=_-]{20,}$', m.text.strip()) or re.match(r'^[0-9a-fA-F]{20,}$', m.text.strip()))))
 def download(m):
     try:
         if BOT_OFF and not is_owner(m):
@@ -1025,16 +994,24 @@ def download(m):
             bot.reply_to(m, BANNED_MSG + f"\n\n🆔 الايدي بتاعك: `{uid}`", reply_markup=banned_keyboard(), parse_mode="Markdown"); return
         if not is_subscribed(m.from_user.id):
             bot.reply_to(m, "🔒 **لازم تشترك الأول**", reply_markup=sub_keyboard(), parse_mode="Markdown"); return
-        url = fix_url(m.text.strip())
+        raw = (m.text or "").strip()
+        url = fix_url(raw)
+        was_encrypted = "http" not in raw and len(raw) > 20
+        if was_encrypted and "http" in url:
+            try: bot.reply_to(m, "🔓 **فكيت تشفير اللينك** ✅\n\nبحمله دلوقتي...", reply_markup=back_to_main_keyboard())
+            except: pass
+        use_4k = is_4k(uid)
         if m.from_user.id in waiting and waiting[m.from_user.id] in SITES:
             site_key = waiting.pop(m.from_user.id)
             site = SITES[site_key]
+            if site_key == "dl_encrypted":
+                do_download(m, url, "لينك مشفر 🔓", use_4k); return
             if site_key != "dl_other":
                 ok = any(d in url.lower() for d in site["domains"])
                 if not ok:
                     bot.reply_to(m, f"❌ ده مش لينك {site['name']}", reply_markup=download_menu_keyboard(), parse_mode="Markdown"); return
-            do_download(m, url, site["name"]); return
-        do_download(m, url, "عام")
+            do_download(m, url, site["name"], use_4k); return
+        do_download(m, url, "عام", use_4k)
     except Exception as e:
         print(f"download error: {e}")
 
@@ -1056,38 +1033,50 @@ def other(m):
                 try:
                     bot.send_invoice(m.chat.id, title=f"شحن {amount_points} نقطة 💙", description=f"هتدفع {stars} نجمة وهتاخد {amount_points} نقطة", invoice_payload=f"buy_{stars}", provider_token="", currency="XTR", prices=prices)
                 except:
-                    bot.send_message(m.chat.id, f"❌ الشحن بالنجوم مش متفعل\nكلم الأونر @TRAN_5 يفعله من @BotFather", reply_markup=stars_keyboard())
+                    bot.send_message(m.chat.id, "❌ الشحن بالنجوم مش متفعل\nكلم الأونر @TRAN_5 يفعله من @BotFather", reply_markup=stars_keyboard())
                 return
-            if w == "shop_gift":
+            if isinstance(w, str) and w.startswith("shop_song_name_"):
+                file_id = w.replace("shop_song_name_", "")
+                name_to_engrave = (m.text or "").strip()
+                if not name_to_engrave or len(name_to_engrave) > 20:
+                    bot.reply_to(m, "❌ اكتب اسم صح"); return
                 waiting.pop(m.from_user.id)
-                target = re.findall(r'\d+', m.text or "")
-                if not target:
-                    bot.reply_to(m, "❌ ابعت ايدي صح", reply_markup=shop_keyboard(m.from_user.id)); return
-                target = target[0]
-                if target == str(m.from_user.id):
-                    bot.reply_to(m, "❌ مينفعش تبعت لنفسك 😅", reply_markup=shop_keyboard(m.from_user.id)); return
-                if get_points(m.from_user.id) < 100:
-                    bot.reply_to(m, "❌ رصيدك مش كفاية! محتاج 100 نقطة", reply_markup=shop_keyboard(m.from_user.id)); return
-                new_sender = add_points(m.from_user.id, -100)
-                new_target = add_points(target, 100)
-                bot.reply_to(m, f"🎁 **بعت 100 نقطة لـ `{target}`**\n\n💰 رصيدك: {new_sender}", reply_markup=shop_keyboard(m.from_user.id), parse_mode="Markdown")
+                uid = str(m.from_user.id)
+                if get_points(uid) < 150:
+                    bot.reply_to(m, "❌ رصيدك مش كفاية!", reply_markup=shop_keyboard(uid)); return
+                msg = bot.reply_to(m, f"🎵 بحفر اسم **{name_to_engrave}** + أغنية...\n\nاستنى شوية ⏳", parse_mode="Markdown")
                 try:
-                    bot.send_message(int(target), f"🎁 **صاحبك بعتلك هدية!**\n\n💰 خدت 100 نقطة من @{m.from_user.username}\n💰 رصيدك: {new_target} نقطة 💙", reply_markup=main_keyboard(False))
-                except: pass
+                    file_info = bot.get_file(file_id)
+                    downloaded = bot.download_file(file_info.file_path)
+                    input_path = f"song_in_{uid}.mp4"
+                    output_path = f"song_out_{uid}.mp4"
+                    with open(input_path, "wb") as f: f.write(downloaded)
+                    no_logo = shop_data.get(uid, {}).get("no_logo", False)
+                    ok = engrave_video(input_path, output_path, name_to_engrave, "fire", no_logo)
+                    if not ok:
+                        bot.edit_message_text("❌ مقدرتش احفر", m.chat.id, msg.message_id)
+                        return
+                    new_total = add_points(uid, -150)
+                    with open(output_path, "rb") as f:
+                        bot.send_video(m.chat.id, f, caption=f"🎵 تم حفر اسمك + أغنية!\n\n🎨 الاسم: {name_to_engrave}\n💰 رصيدك: {new_total}", reply_markup=back_to_main_keyboard())
+                    for p in [input_path, output_path]:
+                        if os.path.exists(p): os.remove(p)
+                    bot.delete_message(m.chat.id, msg.message_id)
+                except Exception as e:
+                    print(f"song error: {e}")
+                    bot.edit_message_text("❌ حصل غلط", m.chat.id, msg.message_id)
                 return
             if isinstance(w, str) and w.startswith("engrave_name_"):
                 parts = w.split("_")
                 style = parts[2]
-                file_id = parts[3]
-                mode = parts[4] if len(parts) > 4 else "normal"
+                file_id = "_".join(parts[3:])
                 name_to_engrave = (m.text or "").strip()
                 if not name_to_engrave or len(name_to_engrave) > 20:
                     bot.reply_to(m, "❌ اكتب اسم صح، اقل من 20 حرف", reply_markup=engrave_wait_keyboard()); return
                 waiting.pop(m.from_user.id)
                 uid = str(m.from_user.id)
-                cost = 150 if mode == "song" else engrave_cost(uid)
-                has_pack = shop_data.get(uid, {}).get("pack", 0) > 0 and mode == "normal"
-                if not has_pack and get_points(uid) < cost:
+                cost = engrave_cost(uid)
+                if get_points(uid) < cost:
                     bot.reply_to(m, "❌ رصيدك مش كفاية!", reply_markup=points_keyboard(uid)); return
                 msg = bot.reply_to(m, f"🎨 بحفر اسم **{name_to_engrave}** على الفيديو بستايل {style}...\n\nاستنى شوية ⏳💙", parse_mode="Markdown")
                 try:
@@ -1097,34 +1086,51 @@ def other(m):
                     output_path = f"engrave_out_{uid}.mp4"
                     with open(input_path, "wb") as f: f.write(downloaded)
                     no_logo = shop_data.get(uid, {}).get("no_logo", False)
-                    ok = engrave_video(input_path, output_path, name_to_engrave, style, no_logo=no_logo, uid=uid)
+                    ok = engrave_video(input_path, output_path, name_to_engrave, style, no_logo)
                     if not ok or not os.path.exists(output_path):
                         bot.edit_message_text("❌ مقدرتش احفر على الفيديو ده", m.chat.id, msg.message_id, reply_markup=engrave_keyboard_for_user(uid))
                         if os.path.exists(input_path): os.remove(input_path)
                         return
-                    if has_pack:
+                    if shop_data.get(uid, {}).get("pack", 0) > 0:
                         shop_data[uid]["pack"] -= 1
                         save_shop()
                         new_total = get_points(uid)
-                        cost_text = "0 نقطة (من الباكدج 📦)"
+                        cost_txt = "0 (من الباكدج 📦)"
                     else:
                         new_total = add_points(uid, -cost)
-                        cost_text = f"{cost} نقطة"
+                        cost_txt = f"{cost} نقطة"
                     kb = InlineKeyboardMarkup()
                     kb.add(InlineKeyboardButton("✨ احفر فيديو تاني", callback_data="open_engrave"))
                     kb.add(InlineKeyboardButton("🔙 القايمة الرئيسية 💙", callback_data="back_main"))
                     with open(output_path, "rb") as f:
-                        bot.send_video(m.chat.id, f, caption=f"✨ تم حفر اسمك بنجاح! 💙\n\n🎨 الاسم: {name_to_engrave}\n🎨 الستايل: {style}\n💰 اتخصم {cost_text}\n💰 رصيدك: {new_total} نقطة\n\n@yuoe80", reply_markup=kb)
+                        bot.send_video(m.chat.id, f, caption=f"✨ تم حفر اسمك بنجاح! 💙\n\n🎨 الاسم: {name_to_engrave}\n🎨 الستايل: {style}\n💰 اتخصم {cost_txt}\n💰 رصيدك: {new_total} نقطة\n\n@yuoe80", reply_markup=kb)
                     for p in [input_path, output_path]:
                         if os.path.exists(p): os.remove(p)
                     bot.delete_message(m.chat.id, msg.message_id)
-                    log_to_channel(f"✨ **واحد حفر اسمه**\n\n🔗 @{m.from_user.username} | `{uid}`\n🎨 الاسم: {name_to_engrave}\n🎨 الستايل: {style}\n💰 رصيده: {new_total}")
+                    log_to_channel(f"✨ **واحد حفر اسمه**\n\n🔗 @{m.from_user.username} | `{uid}`\n🎨 الاسم: {name_to_engrave}\n🎨 الستايل: {style}")
                 except Exception as e:
                     print(f"engrave error: {e}")
                     bot.edit_message_text("❌ حصل غلط في الحفر", m.chat.id, msg.message_id, reply_markup=engrave_keyboard_for_user(uid))
                 return
             if w in SITES:
                 bot.reply_to(m, f"ابعت لينك {SITES[w]['name']} بس 🔗", reply_markup=download_menu_keyboard()); return
+            if w == "shop_gift":
+                waiting.pop(m.from_user.id)
+                target = re.findall(r'\d+', m.text or "")
+                if not target:
+                    bot.reply_to(m, "❌ ابعت ايدي صح", reply_markup=shop_keyboard(m.from_user.id)); return
+                target = target[0]
+                if target == str(m.from_user.id):
+                    bot.reply_to(m, "❌ مينفعش تبعت لنفسك 😅", reply_markup=shop_keyboard(m.from_user.id)); return
+                if get_points(m.from_user.id) < 100:
+                    bot.reply_to(m, "❌ رصيدك مش كفاية!", reply_markup=shop_keyboard(m.from_user.id)); return
+                new_sender = add_points(m.from_user.id, -100)
+                new_target = add_points(target, 100)
+                bot.reply_to(m, f"🎁 **بعت 100 نقطة لـ `{target}`**\n\n💰 رصيدك: {new_sender}", reply_markup=shop_keyboard(m.from_user.id), parse_mode="Markdown")
+                try:
+                    bot.send_message(int(target), f"🎁 **صاحبك بعتلك هدية!**\n\n💰 خدت 100 نقطة من @{m.from_user.username}\n💰 رصيدك: {new_target} نقطة 💙", reply_markup=main_keyboard(False))
+                except: pass
+                return
             if w == "reset_one":
                 waiting.pop(m.from_user.id)
                 target = re.findall(r'\d+', m.text or "")
@@ -1150,7 +1156,6 @@ def other(m):
                     kb.add(InlineKeyboardButton("👥 شوف المستخدمين", callback_data="owner_users"))
                     kb.add(InlineKeyboardButton("🔙 لوحة الأونر", callback_data="owner_panel"))
                     bot.reply_to(m, f"✅ ضفت {amount} نقطة لـ `{target}` 💙\nرصيده: {new_total}", reply_markup=kb, parse_mode="Markdown")
-                    log_to_channel(f"💰 **الأونر ضاف نقاط**\n\n🆔 لـ: `{target}`\n💰 الكمية: {amount}")
                     try: bot.send_message(int(target), f"🎁 **الأونر ضافلك {amount} نقطة! 💙**\n\n💰 رصيدك: {new_total} نقطة", reply_markup=main_keyboard(False))
                     except: pass
                 except:
@@ -1163,7 +1168,6 @@ def other(m):
                     for uid2 in list(users.keys()):
                         add_points(uid2, amount)
                     bot.reply_to(m, f"✅ ضفت {amount} نقطة لكل المستخدمين ({len(users)} واحد) 💙", reply_markup=owner_keyboard(), parse_mode="Markdown")
-                    log_to_channel(f"🎁 **الأونر ضاف {amount} نقطة للكل**\n👥 العدد: {len(users)}")
                 except:
                     bot.reply_to(m, "❌ اكتب رقم صح", reply_markup=back_to_owner_keyboard())
                 return
