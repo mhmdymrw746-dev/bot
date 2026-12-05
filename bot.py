@@ -1,17 +1,34 @@
 import os
 import random
-import asyncio
+import threading
 import aiohttp
+from flask import Flask
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes, ConversationHandler
 
 TOKEN = os.getenv("BOT_TOKEN")
-OWNER_ID = 8188263997  # الاونر عدي عمرو
+OWNER_ID = 8188263997
 CHANNEL = "https://t.me/yuoe80"
 OWNER_LINK = "https://t.me/adi_amr"
 
 JOB, COMPLAINT = range(2)
 
+# ===== Flask عشان Render مايقفلش البوت =====
+app_flask = Flask(__name__)
+
+@app_flask.route('/')
+def home():
+    return "Bot عدي عمرو شغال ⚡ - @yuoe80"
+
+@app_flask.route('/health')
+def health():
+    return "OK", 200
+
+def run_flask():
+    port = int(os.environ.get("PORT", 10000))
+    app_flask.run(host="0.0.0.0", port=port)
+
+# ===== بروكسيات =====
 PROXY_SOURCES_NEW = [
     "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
     "https://api.proxyscrape.com/v2/?request=getproxies&protocol=http&timeout=10000&country=all&ssl=all&anonymity=all",
@@ -173,8 +190,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif data == "complaint":
         await query.edit_message_text(
             "📩 خدمة العملاء\n\n"
-            "ابعت مشكلتك بالتفصيل وهنحلها فوراً 👌\n"
-            "اكتب اسمك + المشكلة + الايدي بتاعك",
+            "ابعت مشكلتك بالتفصيل وهنحلها فوراً 👌",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⌨️ | رجوع", callback_data="main")]])
         )
         return COMPLAINT
@@ -184,10 +200,7 @@ async def receive_job(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text
     await update.message.reply_text("✅ تم استلام طلب التوظيف بنجاح!\nهنراجع بياناتك ونرد عليك قريب 💼❤️", reply_markup=main_keyboard())
     try:
-        await context.bot.send_message(
-            chat_id=OWNER_ID,
-            text=f"📝 طلب توظيف جديد\n\n👤 من: @{user.username} | {user.first_name}\n🆔 الايدي: `{user.id}`\n\n💬 الطلب:\n{text}"
-        )
+        await context.bot.send_message(chat_id=OWNER_ID, text=f"📝 طلب توظيف جديد\n\n👤 من: @{user.username} | {user.first_name}\n🆔 الايدي: `{user.id}`\n\n💬 الطلب:\n{text}")
     except Exception as e:
         print(e)
     return ConversationHandler.END
@@ -197,10 +210,7 @@ async def receive_complaint(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text
     await update.message.reply_text("✅ تم استلام رسالتك!\nخدمة العملاء هترد عليك في أقرب وقت 📩❤️", reply_markup=main_keyboard())
     try:
-        await context.bot.send_message(
-            chat_id=OWNER_ID,
-            text=f"📩 رسالة خدمة عملاء جديدة\n\n👤 من: @{user.username} | {user.first_name}\n🆔 الايدي: `{user.id}`\n\n💬 الرسالة:\n{text}\n\n↩️ عشان ترد عليه، انسخ الايدي وابعتله من البوت"
-        )
+        await context.bot.send_message(chat_id=OWNER_ID, text=f"📩 رسالة خدمة عملاء جديدة\n\n👤 من: @{user.username} | {user.first_name}\n🆔 الايدي: `{user.id}`\n\n💬 الرسالة:\n{text}")
     except Exception as e:
         print(e)
     return ConversationHandler.END
@@ -227,4 +237,6 @@ def main():
     app.run_polling(poll_interval=0.3, timeout=10, drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
 
 if __name__ == "__main__":
+    # شغل Flask في ثريد لوحده عشان Render
+    threading.Thread(target=run_flask, daemon=True).start()
     main()
