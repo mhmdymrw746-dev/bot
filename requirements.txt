@@ -1,4 +1,2 @@
-telebot
-yt-dlp>=2024.10.7
-Flask
-requests
+python-telegram-bot==20.7
+Flask==3.0.0
