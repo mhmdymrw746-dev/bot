@@ -1,5 +1,6 @@
 import os
 import random
+import secrets
 import threading
 import aiohttp
 from flask import Flask
@@ -114,6 +115,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def send_proxy(query, proxy):
     ip, port = proxy.split(":")
+    # سر عشوائي لبروكسي MTProto عشان زرار الاتصال التلقائي
+    secret = "ee" + secrets.token_hex(15)
+    proxy_link = f"https://t.me/proxy?server={ip}&port={port}&secret={secret}"
+
     msg = f"""
 ╔═══ ⚡ بروكسي جديد ⚡ ═══╗
 
@@ -125,10 +130,15 @@ async def send_proxy(query, proxy):
 
 ╚═══════════════════════╝
 
-💡 دوس على السيرفر عشان تنسخه
+💡 دوس اتصل تلقائيا وهيشتغل لوحده
 📢 قناتنا : @yuoe80
 """
-    await query.edit_message_text(msg, reply_markup=back_keyboard(), parse_mode="Markdown")
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("⚡ اتصل تلقائيا بالبروكسي", url=proxy_link)],
+        [InlineKeyboardButton("🔄 | بروكسي تاني", callback_data="proxy_menu")],
+        [InlineKeyboardButton("⌨️ | القائمة الرئيسية", callback_data="main")],
+    ])
+    await query.edit_message_text(msg, reply_markup=keyboard, parse_mode="Markdown")
 
 async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -237,6 +247,5 @@ def main():
     app.run_polling(poll_interval=0.3, timeout=10, drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
 
 if __name__ == "__main__":
-    # شغل Flask في ثريد لوحده عشان Render
     threading.Thread(target=run_flask, daemon=True).start()
     main()
