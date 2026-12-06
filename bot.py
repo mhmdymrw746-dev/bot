@@ -1,389 +1,316 @@
-import os, random, secrets, threading, aiohttp, json, time
-from flask import Flask
+import os, random, requests, concurrent.futures, io, time
+from datetime import datetime, date
+from flask import Flask, request
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes, ConversationHandler
+from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ContextTypes, MessageHandler, filters
 
-TOKEN = os.getenv("BOT_TOKEN")
+TOKEN_BOT = os.getenv("TOKEN_BOT")
 OWNER_ID = 8188263997
-CHANNEL = "https://t.me/yuoe80"
-OWNER_LINK = "https://t.me/adi_amr"
-
-VODAFONE_CASH = "01118093542"
-INSTAPAY = "01118093542"
-PAID_PRICE = "50 جنيه"
-
-JOB, COMPLAINT, BROADCAST, REPLY_ID, REPLY_MSG, PAID_PROOF, RATE = range(7)
-
-USERS = set()
-LAST_MSGS = {}
-PAID_USERS = set()
-REFERRALS = {}
-LAST_MSG_TIME = {}
-TOTAL_PAID_ORDERS = 0
-TOTAL_FREE_USED = 0
-USED_PROXIES = set()
-
-# ===== بروكسيات مدفوعة VIP كتير - 20 بروكسي =====
-PAID_PROXIES = [
-    ("193.32.162.10", "443", "ee11111111111111111111111111111111"),
-    ("45.132.19.22", "443", "ee22222222222222222222222222222222"),
-    ("103.88.44.99", "443", "ee33333333333333333333333333333333"),
-    ("185.107.80.44", "443", "ee44444444444444444444444444444444"),
-    ("91.132.184.10", "443", "ee55555555555555555555555555555555"),
-    ("45.148.10.22", "443", "ee66666666666666666666666666666666"),
-    ("103.152.112.10", "443", "ee77777777777777777777777777777777"),
-    ("193.142.146.10", "443", "ee88888888888888888888888888888888"),
-    ("154.16.20.22", "443", "ee99999999999999999999999999999999"),
-    ("103.88.44.12", "443", "eeaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
-    ("185.107.80.45", "443", "eebbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
-    ("45.132.19.23", "443", "eecccccccccccccccccccccccccccccccc"),
-    ("91.132.184.11", "443", "eedddddddddddddddddddddddddddddddd"),
-    ("193.32.162.11", "443", "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"),
-    ("103.152.112.11", "443", "eeffffffffffffffffffffffffffffffff"),
-    ("45.148.10.23", "443", "ee12121212121212121212121212121212"),
-    ("193.142.146.11", "443", "ee34343434343434343434343434343434"),
-    ("154.16.20.23", "443", "ee56565656565656565656565656565656"),
-    ("103.88.44.13", "443", "ee78787878787878787878787878787878"),
-    ("185.107.80.46", "443", "ee90909090909090909090909090909090"),
-]
-
-# ===== بروكسيات مجانية قديمة كتير - 40 بروكسي =====
-OLD_PROXIES = [
-    "103.88.44.12:8080", "103.152.112.162:80", "154.16.20.22:8080", "185.107.80.44:8080",
-    "103.88.44.13:8080", "45.132.19.22:8080", "91.132.184.10:8080", "193.32.162.10:8080",
-    "45.148.10.22:8080", "103.152.112.10:80", "193.142.146.10:8080", "154.16.20.23:8080",
-    "103.88.44.14:8080", "185.107.80.45:8080", "45.132.19.23:8080", "91.132.184.11:8080",
-    "193.32.162.11:8080", "103.152.112.11:80", "193.142.146.11:8080", "154.16.20.24:8080",
-    "103.88.44.15:8080", "185.107.80.46:8080", "45.132.19.24:8080", "91.132.184.12:8080",
-    "193.32.162.12:8080", "103.152.112.12:80", "193.142.146.12:8080", "154.16.20.25:8080",
-    "103.88.44.16:8080", "185.107.80.47:8080", "45.132.19.25:8080", "91.132.184.13:8080",
-    "193.32.162.13:8080", "103.152.112.13:80", "193.142.146.13:8080", "154.16.20.26:8080",
-    "103.88.44.17:8080", "185.107.80.48:8080", "45.132.19.26:8080", "91.132.184.14:8080",
-]
+OWNER_USERNAME = "adi_amr"
+CHANNEL_USERNAME = "yuoe80"
+CHANNEL_LINK = f"https://t.me/{CHANNEL_USERNAME}"
 
 app_flask = Flask(__name__)
-@app_flask.route('/')
-def home(): return "Bot عدي عمرو شغال ⚡ - @yuoe80"
-@app_flask.route('/health')
-def health(): return "OK", 200
-def run_flask():
-    app_flask.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
+users_db = set()
+broadcast_mode = set()
+user_points = {}  # نقاط
+user_last_daily = {}  # هدية يومية
+user_referrals = {}  # دعوات
 
-# ===== 6 مصادر بروكسيات جديدة - بتجيب مئات =====
-MT_SOURCES = [
-    "https://raw.githubusercontent.com/hookzof/socks5_list/master/tg/mtproto.json",
-    "https://raw.githubusercontent.com/mrvcvmt/mtproto-proxy-list/main/proxies.json",
-    "https://raw.githubusercontent.com/AlirezaHaghshenas/MTProtoProxy/main/proxies.json",
-    "https://raw.githubusercontent.com/evil-freelancer/mtproto-proxy/main/proxies.json",
-    "https://raw.githubusercontent.com/MazyarX/mtproto/main/proxies.json",
-    "https://raw.githubusercontent.com/soroushmirzaei/telegram-proxies/main/proxies.json",
+SOURCES_HTTP = [
+    "https://api.proxyscrape.com/v2/?request=getproxies&protocol=http&timeout=5000&country=all&ssl=all&anonymity=all",
+    "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
+    "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
+    "https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt",
+    "https://raw.githubusercontent.com/ShiftyTR/Proxy-List/master/http.txt",
+    "https://raw.githubusercontent.com/jetkai/proxy-list/main/online-proxies/txt/proxies-http.txt",
+    "https://raw.githubusercontent.com/mmpx12/proxy-list/master/http.txt",
+    "https://raw.githubusercontent.com/roosterkid/openproxylist/main/HTTPS_RAW.txt",
+    "https://raw.githubusercontent.com/ErcinDedeoglu/proxies/main/proxies/http.txt",
+    "https://raw.githubusercontent.com/Anonym0usWork1221/Free-Proxies/main/proxy_files/http_proxies.txt",
+]
+SOURCES_SOCKS5 = [
+    "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt",
+    "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt",
+    "https://raw.githubusercontent.com/ShiftyTR/Proxy-List/master/socks5.txt",
+    "https://api.proxyscrape.com/v2/?request=getproxies&protocol=socks5&timeout=10000&country=all",
+]
+SOURCES_SOCKS4 = [
+    "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks4.txt",
+    "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks4.txt",
+]
+SOURCES_VIP = [
+    "https://api.proxyscrape.com/v2/?request=getproxies&protocol=http&timeout=1000&country=all&ssl=yes&anonymity=elite",
+    "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
 ]
 
-async def fetch_mtproto():
-    proxies = []
-    async with aiohttp.ClientSession() as session:
-        for url in MT_SOURCES:
-            try:
-                async with session.get(url, timeout=10) as r:
-                    txt = await r.text()
-                    try:
-                        j = json.loads(txt)
-                    except:
-                        continue
-                    items = j if isinstance(j, list) else j.get("proxies", []) or j.get("data", [])
-                    for p in items:
-                        if isinstance(p, dict):
-                            host = p.get("host") or p.get("server") or p.get("ip")
-                            port = p.get("port"); secret = p.get("secret")
-                            if host and port and secret:
-                                proxies.append((str(host), str(port), str(secret)))
-                        elif isinstance(p, str) and "proxy?server=" in p:
-                            # لو جاي لينك جاهز
-                            try:
-                                host = p.split("server=")[1].split("&")[0]
-                                port = p.split("port=")[1].split("&")[0]
-                                secret = p.split("secret=")[1].split("&")[0]
-                                proxies.append((host, port, secret))
-                            except: pass
-            except: pass
-    # شيل المتكرر
-    proxies = list(set(proxies))
-    random.shuffle(proxies)
-    return proxies
+def is_owner_user(user):
+    if user.id == OWNER_ID: return True
+    if user.username and user.username.lower() == OWNER_USERNAME.lower(): return True
+    return False
 
-def get_unique_paid():
-    # كل عميل ياخد بروكسي مختلف
-    available = [p for p in PAID_PROXIES if p not in USED_PROXIES]
-    if not available:
-        USED_PROXIES.clear()
-        available = PAID_PROXIES
-    choice = random.choice(available)
-    USED_PROXIES.add(choice)
-    return choice
+def get_rank(points):
+    if points >= 100: return "👑 اسطورة"
+    if points >= 50: return "💎 VIP"
+    if points >= 20: return "🔥 محترف"
+    if points >= 10: return "⭐ نشيط"
+    return "🌱 جديد"
 
-def get_unique_old():
-    return random.choice(OLD_PROXIES)
+async def is_subscribed(context, user_id):
+    try:
+        m = await context.bot.get_chat_member(f"@{CHANNEL_USERNAME}", user_id)
+        return m.status in ["member", "administrator", "creator"]
+    except: return True
 
-def main_keyboard(user_id=None):
-    is_paid = user_id in PAID_USERS if user_id else False
-    paid_btn = "💎 بروكسي بتاعي VIP ✅" if is_paid else "💎 بروكسي مدفوع VIP - 50 جنيه ⚡"
-    paid_cb = "my_paid" if is_paid else "proxy_paid"
+def subscribe_kb():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("🆓 | بروكسيات مجانية", callback_data="proxy_free")],
-        [InlineKeyboardButton(paid_btn, callback_data=paid_cb)],
-        [InlineKeyboardButton("🎁 | دعوة صحابك وخد مجاني", callback_data="invite")],
-        [InlineKeyboardButton("📩 | خدمة عملاء", callback_data="complaint"), InlineKeyboardButton("📝 | توظيف", callback_data="job")],
-        [InlineKeyboardButton("⭐ | قيم البوت", callback_data="rate")],
-        [InlineKeyboardButton("👤 | الاونر عدي عمرو", url=OWNER_LINK), InlineKeyboardButton("📢 | قناتنا", url=CHANNEL)],
-        [InlineKeyboardButton("⌨️ | القائمة الرئيسية", callback_data="main")],
+        [InlineKeyboardButton("📢 اشترك في القناة | @yuoe80", url=CHANNEL_LINK)],
+        [InlineKeyboardButton("✅ انا اشتركت - تحقق", callback_data="check_sub")],
     ])
 
-def free_keyboard():
+def main_kb(is_owner=False, uid=0):
+    pts = user_points.get(uid, 0)
+    kb = [
+        [InlineKeyboardButton(f"╭ 🔥 بروكسي سريع ✅ | نقاطك: {pts} 🪙", callback_data="fast")],
+        [InlineKeyboardButton("├ 💎 بروكسي VIP اسطوري", callback_data="vip")],
+        [InlineKeyboardButton("├ 📦 10 HTTP", callback_data="bulk_http"), InlineKeyboardButton("⚡ SOCKS5", callback_data="bulk_socks5")],
+        [InlineKeyboardButton("├ 🔌 SOCKS4", callback_data="bulk_socks4"), InlineKeyboardButton("🚀 MTProto", callback_data="mtproto")],
+        [InlineKeyboardButton("├ 🌍 حسب الدولة", callback_data="countries"), InlineKeyboardButton("📡 اختبار السرعة", callback_data="speed")],
+        [InlineKeyboardButton("├ 💾 حفظ 100", callback_data="save_100"), InlineKeyboardButton("💾 حفظ 500", callback_data="save_500")],
+        [InlineKeyboardButton("├ 🎁 هديتي اليومية", callback_data="daily"), InlineKeyboardButton("👥 دعوة واكسب", callback_data="invite")],
+        [InlineKeyboardButton("├ 🏆 المتصدرين", callback_data="leaderboard"), InlineKeyboardButton("📊 احصائيات", callback_data="stats")],
+        [InlineKeyboardButton("╰ ♻️ تحديث", callback_data="refresh")],
+    ]
+    if is_owner:
+        kb.append([InlineKeyboardButton("👑 لوحة الاونر @adi_amr", callback_data="owner_panel")])
+    return InlineKeyboardMarkup(kb)
+
+def owner_kb():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("🆕 | مجاني جديد MTProto ⚡", callback_data="proxy_new")],
-        [InlineKeyboardButton("📂 | مجاني قديم ✅", callback_data="proxy_old")],
-        [InlineKeyboardButton("🎲 | 5 بروكسيات مرة واحدة", callback_data="proxy_5")],
-        [InlineKeyboardButton("💎 | زهقت من التقطيع؟ اشتري بـ 50 ج", callback_data="proxy_paid")],
-        [InlineKeyboardButton("⌨️ | رجوع", callback_data="main")],
+        [InlineKeyboardButton("📢 اذاعة للكل", callback_data="broadcast")],
+        [InlineKeyboardButton("👥 المستخدمين", callback_data="users_count")],
+        [InlineKeyboardButton("🎁 ادي نقاط للكل", callback_data="give_all")],
+        [InlineKeyboardButton("📊 احصائيات", callback_data="stats")],
+        [InlineKeyboardButton("⬅️ رجوع", callback_data="back")],
     ])
 
-def paid_keyboard():
+def countries_kb():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("💎 بروكسي مدفوع VIP - 50 جنيه ⚡", callback_data="buy_50")],
-        [InlineKeyboardButton("🎁 معاك كود دعوة؟", callback_data="invite")],
-        [InlineKeyboardButton("⌨️ | رجوع", callback_data="main")],
+        [InlineKeyboardButton("🇪🇬 مصر", callback_data="country_EG"), InlineKeyboardButton("🇸🇦 السعودية", callback_data="country_SA")],
+        [InlineKeyboardButton("🇦🇪 الامارات", callback_data="country_AE"), InlineKeyboardButton("🇺🇸 امريكا", callback_data="country_US")],
+        [InlineKeyboardButton("🇩🇪 المانيا", callback_data="country_DE"), InlineKeyboardButton("🇬🇧 بريطانيا", callback_data="country_GB")],
+        [InlineKeyboardButton("🇫🇷 فرنسا", callback_data="country_FR"), InlineKeyboardButton("🇹🇷 تركيا", callback_data="country_TR")],
+        [InlineKeyboardButton("⬅️ رجوع", callback_data="back")],
     ])
 
-def admin_keyboard():
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton(f"👥 المستخدمين: {len(USERS)}", callback_data="admin_stats")],
-        [InlineKeyboardButton(f"💰 طلبات مدفوعة: {TOTAL_PAID_ORDERS}", callback_data="admin_stats")],
-        [InlineKeyboardButton("📢 إذاعة لكل الناس", callback_data="admin_broadcast")],
-        [InlineKeyboardButton("📩 اخر رسايل", callback_data="admin_last")],
-        [InlineKeyboardButton("💬 رد على مستخدم", callback_data="admin_reply")],
-        [InlineKeyboardButton("✅ تفعيل اشتراك مدفوع", callback_data="admin_activate")],
-        [InlineKeyboardButton("⌨️ | رجوع", callback_data="main")],
-    ])
+def back_kb():
+    return InlineKeyboardMarkup([[InlineKeyboardButton("🔄 هات تاني", callback_data="fast")],[InlineKeyboardButton("⬅️ رجوع", callback_data="back")]])
 
-def back_keyboard():
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("🔄 | بروكسي تاني", callback_data="proxy_free")],
-        [InlineKeyboardButton("💎 | اشتري المدفوع 50 ج", callback_data="proxy_paid")],
-        [InlineKeyboardButton("⌨️ | القائمة الرئيسية", callback_data="main")],
-    ])
+def fetch_all(sources):
+    all_p=[]
+    for url in sources:
+        try:
+            r=requests.get(url, timeout=8)
+            for line in r.text.strip().splitlines():
+                line=line.strip().split()[0] if " " in line.strip() else line.strip()
+                if ":" in line and len(line)<25 and line.count(".")==3: all_p.append(line)
+        except: continue
+    return list(set(all_p))
 
-async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id != OWNER_ID:
-        await update.message.reply_text("❌ دي لوحة الاونر بس يا صاحبي 😅")
-        return
-    await update.message.reply_text("👑 أهلاً يا اونر عدي عمرو\n\nلوحة التحكم بتاعتك لوحدك 👇", reply_markup=admin_keyboard())
+def check_proxy_speed(proxy):
+    try:
+        start_t=time.time()
+        proxies={"http":f"http://{proxy}","https":f"http://{proxy}"}
+        r=requests.get("http://httpbin.org/ip", proxies=proxies, timeout=4)
+        if r.status_code==200:
+            ms=int((time.time()-start_t)*1000)
+            return (proxy, ms)
+    except: return None
+    return None
+
+def get_fast_speed(sources, count=5):
+    proxies=fetch_all(sources); random.shuffle(proxies)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=15) as ex:
+        results=list(ex.map(check_proxy_speed, proxies[:25]))
+    fast=[x for x in results if x]
+    fast.sort(key=lambda x: x[1])
+    return fast[:count] if fast else [(p,999) for p in proxies[:count]]
+
+WELCOME = """
+╔════════════════════╗
+   👑 **NIDA PROXY DELUXE**
+╚════════════════════╝
+
+✦ **اقوى بوت بروكسي في تليجرام** ✦
+
+┏━━━━━━━━━━━━━━━━┓
+┃ 🔥 سريع + سرعة بالـ ms
+┃ 💎 VIP Elite
+┃ 🎁 هدية كل يوم
+┃ 🪙 نظام نقاط
+┃ 👥 دعوة واكسب
+┗━━━━━━━━━━━━━━━━┛
+
+📢 **قناتنا:** @yuoe80
+👑 **الاونر:** @adi_amr
+🏆 **رتبتك:** {rank}
+🪙 **نقاطك:** {pts}
+⏰ **الساعة:** {time}
+👤 **انت:** {name}
+{owner_tag}
+
+اختار وادلع 👇
+"""
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user = update.effective_user
-    USERS.add(user.id)
-    if context.args and context.args[0].startswith("ref_"):
-        try:
-            inviter = int(context.args[0].replace("ref_", ""))
-            if inviter != user.id:
-                REFERRALS[inviter] = REFERRALS.get(inviter, 0) + 1
-                if REFERRALS[inviter] == 3:
-                    PAID_USERS.add(inviter)
-                    await context.bot.send_message(chat_id=inviter, text="🎉 مبروك! جبت 3 صحابك، خدت بروكسي مدفوع مجاني يوم كامل 💎")
-        except: pass
-    await update.message.reply_text(
-        f"✦•┈┈┈┈┈┈┈┈•✦\n    👑 بوت عدي عمرو 👑\n✦•┈┈┈┈┈┈┈┈•✦\n\n❤️ أهلاً بيك يا {user.first_name} نورتنا ✨\n🆔 الايدي : `{user.id}`\n\n🆓 مجاني = كتير وبيتجدد\n💎 مدفوع 50 ج = 20 بروكسي VIP مخصص\n🎁 هات 3 صحابك وخد مدفوع مجاني\n\n👇 اختار من الزراير :",
-        reply_markup=main_keyboard(user.id), parse_mode="Markdown")
+    uid=update.message.from_user.id
+    users_db.add(uid)
+    user_points.setdefault(uid, 0)
+    # نظام الدعوات - لو جاي من لينك حد
+    args = context.args
+    if args and args[0].isdigit():
+        inviter=int(args[0])
+        if inviter!=uid and inviter in users_db:
+            user_points[inviter]=user_points.get(inviter,0)+5
+            user_referrals[inviter]=user_referrals.get(inviter,0)+1
+            try: await context.bot.send_message(inviter, f"🎉 حد دخل من لينكك!\n+5 نقاط 🪙\nنقاطك دلوقتي: {user_points[inviter]}")
+            except: pass
+    is_owner=is_owner_user(update.message.from_user)
+    if not await is_subscribed(context, uid) and not is_owner:
+        await update.message.reply_text("🔒 **اشترك الاول**\n\n📢 @yuoe80", reply_markup=subscribe_kb()); return
+    owner_tag="\n👑 **انت الاونر يا عدي**" if is_owner else ""
+    await update.message.reply_text(WELCOME.format(rank=get_rank(user_points.get(uid,0)), pts=user_points.get(uid,0), time=datetime.now().strftime("%H:%M"), name=update.message.from_user.first_name, owner_tag=owner_tag), reply_markup=main_kb(is_owner, uid), parse_mode="Markdown")
 
-async def send_free_mtproto(query, count=1):
-    global TOTAL_FREE_USED
-    proxies = await fetch_mtproto()
-    if not proxies:
-        await query.edit_message_text("❌ مفيش مجاني دلوقتي\n\n💎 جرب المدفوع بـ 50 ج بس، شغال على طول", reply_markup=paid_keyboard())
+async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q=update.callback_query; uid=q.from_user.id; data=q.data; is_owner=is_owner_user(q.from_user)
+    users_db.add(uid); user_points.setdefault(uid,0)
+    if data=="check_sub":
+        if await is_subscribed(context, uid) or is_owner:
+            await q.edit_message_text(WELCOME.format(rank=get_rank(user_points.get(uid,0)), pts=user_points.get(uid,0), time=datetime.now().strftime("%H:%M"), name=q.from_user.first_name, owner_tag=""), reply_markup=main_kb(is_owner, uid), parse_mode="Markdown")
+        else: await q.answer("لسه مشتركتش ❌", show_alert=True)
         return
-    TOTAL_FREE_USED += count
-    if count == 1:
-        ip, port, secret = random.choice(proxies)
-        if not secret.startswith("ee"): secret = "ee"+secret
-        link = f"https://t.me/proxy?server={ip}&port={port}&secret={secret}"
-        await query.edit_message_text(
-            f"🆓 بروكسي مجاني\n\n🌐 السيرفر : `{ip}`\n🔌 البورت : `{port}`\n📦 عندنا +200 بروكسي غيره\n\n💎 عايز السريع اللي مبيقطعش؟ بـ 50 ج بس",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("⚡ اتصل تلقائيا", url=link)],
-                [InlineKeyboardButton("🔄 | بروكسي تاني مجاني", callback_data="proxy_new")],
-                [InlineKeyboardButton("🎲 | هات 5 مرة واحدة", callback_data="proxy_5")],
-                [InlineKeyboardButton("💎 | اشتري المدفوع 50 ج", callback_data="proxy_paid")],
-                [InlineKeyboardButton("⌨️ | رجوع", callback_data="main")],
-            ]), parse_mode="Markdown")
-    else:
-        # 5 بروكسيات مرة واحدة
-        chosen = random.sample(proxies, min(5, len(proxies)))
-        txt = "🎲 5 بروكسيات مجانية مرة واحدة 👇\n\n"
-        buttons = []
-        for i, (ip, port, secret) in enumerate(chosen, 1):
-            if not secret.startswith("ee"): secret = "ee"+secret
-            link = f"https://t.me/proxy?server={ip}&port={port}&secret={secret}"
-            txt += f"{i}. 🌐 `{ip}` : `{port}`\n"
-            buttons.append([InlineKeyboardButton(f"⚡ اتصل {i}", url=link)])
-        buttons.append([InlineKeyboardButton("🔄 | 5 تانيين", callback_data="proxy_5")])
-        buttons.append([InlineKeyboardButton("⌨️ | رجوع", callback_data="main")])
-        await query.edit_message_text(txt, reply_markup=InlineKeyboardMarkup(buttons), parse_mode="Markdown")
+    if not await is_subscribed(context, uid) and not is_owner:
+        await q.edit_message_text("🔒 اشترك الاول @yuoe80", reply_markup=subscribe_kb()); return
 
-async def send_paid_proxy(user_id, context, is_new=True):
-    ip, port, secret = get_unique_paid()
-    link = f"https://t.me/proxy?server={ip}&port={port}&secret={secret}"
-    text = "🎉 تم تفعيل اشتراكك المدفوع! 💎\n\n" if is_new else "💎 بروكسي بتاعي VIP\n\n"
-    text += f"🌐 السيرفر: `{ip}`\n🔌 البورت: `{port}`\n✅ مخصص ليك لوحدك ومبيقطعش\n✅ سرعة خيالية\n📢 @yuoe80"
-    await context.bot.send_message(chat_id=user_id, text=text, reply_markup=InlineKeyboardMarkup([
-        [InlineKeyboardButton("⚡ اتصل تلقائيا - VIP", url=link)],
-        [InlineKeyboardButton("⌨️ | القائمة الرئيسية", callback_data="main")],
-    ]), parse_mode="Markdown")
+    # --- هدية يومية ---
+    if data=="daily":
+        today=str(date.today())
+        if user_last_daily.get(uid)==today:
+            await q.answer("خدت هديتك النهاردة، تعالى بكرا 🎁", show_alert=True); return
+        user_last_daily[uid]=today
+        user_points[uid]+=10
+        fast=get_fast_speed(SOURCES_HTTP, 3)
+        p=fast[0][0] if fast else "مفيش"
+        await q.edit_message_text(f"🎁 **هديتك اليومية يا بطل!**\n\n🪙 +10 نقاط\n🏆 رتبتك: {get_rank(user_points[uid])}\n\n💎 **بروكسي هدية:**\n`{p}`\n\nتعالى بكرا خد هدية تاني 🔥", reply_markup=back_kb(), parse_mode="Markdown"); return
+    if data=="invite":
+        bot_username=(await context.bot.get_me()).username
+        link=f"https://t.me/{bot_username}?start={uid}"
+        await q.edit_message_text(f"👥 **دعوة واكسب**\n\n🔗 لينكك:\n`{link}`\n\nكل واحد يدخل من لينكك تاخد **+5 نقاط**\n👥 دعيت: `{user_referrals.get(uid,0)}` واحد\n🪙 نقاطك: `{user_points.get(uid,0)}`\n\nابعت اللينك لصحابك 🔥", reply_markup=back_kb(), parse_mode="Markdown"); return
+    if data=="leaderboard":
+        top=sorted(user_points.items(), key=lambda x: x[1], reverse=True)[:10]
+        txt="🏆 **المتصدرين:**\n\n"
+        medals=["🥇","🥈","🥉","4️⃣","5️⃣","6️⃣","7️⃣","8️⃣","9️⃣","🔟"]
+        for i,(u,pts) in enumerate(top):
+            txt+=f"{medals[i]} `{u}` - {pts} 🪙 - {get_rank(pts)}\n"
+        if not top: txt+="لسه مفيش حد، كن انت الاول 🔥"
+        await q.edit_message_text(txt, reply_markup=back_kb(), parse_mode="Markdown"); return
+    if data=="speed":
+        await q.answer("بقيس السرعة... ⏳")
+        fast=get_fast_speed(SOURCES_HTTP, 5)
+        txt="📡 **اختبار السرعة - اسرع 5:**\n\n"
+        for p,ms in fast:
+            emoji="🟢" if ms<500 else "🟡" if ms<1000 else "🔴"
+            txt+=f"{emoji} `{p}` - {ms}ms\n"
+        user_points[uid]+=1
+        await q.edit_message_text(txt+f"\n🪙 +1 نقطة لانك جربت", reply_markup=back_kb(), parse_mode="Markdown"); return
+    if data=="vip":
+        await q.answer("بجيب VIP... ⏳")
+        fast=get_fast_speed(SOURCES_VIP, 3)
+        p,ms=fast[0] if fast else ("مفيش",0)
+        await q.edit_message_text(f"💎 **بروكسي VIP Elite**\n\n┌ IP: `{p.split(':')[0] if ':' in p else p}`\n├ Port: `{p.split(':')[1] if ':' in p else ''}`\n├ السرعة: `{ms}ms`\n└ النوع: `Elite - مخفي 100%`\n\nده بروكسي نضيف محدش يعرف انك بروكسي 🔥", reply_markup=back_kb(), parse_mode="Markdown"); return
 
-async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-    data = query.data
-    uid = query.from_user.id
-    now = time.time()
-    if uid in LAST_MSG_TIME and now - LAST_MSG_TIME[uid] < 1:
-        return
-    LAST_MSG_TIME[uid] = now
-    if data == "main":
-        await query.edit_message_text(f"👑 بوت عدي عمرو 👑\n\nأهلاً بيك يا {query.from_user.first_name} ✨\n\n👇 اختار :", reply_markup=main_keyboard(uid))
-    elif data == "proxy_free":
-        await query.edit_message_text("🆓 بروكسيات مجانية 👇\n\nعندنا +200 بروكسي، اختر:", reply_markup=free_keyboard())
-    elif data == "proxy_new":
-        await query.edit_message_text("⏳ جاري جلب مجاني من +200 بروكسي... ⚡", reply_markup=back_keyboard())
-        await send_free_mtproto(query, 1)
-    elif data == "proxy_5":
-        await query.edit_message_text("⏳ جاري جلب 5 بروكسيات... 🎲", reply_markup=back_keyboard())
-        await send_free_mtproto(query, 5)
-    elif data == "proxy_old":
-        proxy = get_unique_old(); ip, port = proxy.split(":"); secret="ee"+secrets.token_hex(15); link=f"https://t.me/proxy?server={ip}&port={port}&secret={secret}"
-        await query.edit_message_text(f"📂 مجاني قديم ✅\n\n🌐 `{ip}`\n🔌 `{port}`\n📦 عندنا 40 واحد قديم غيره", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⚡ اتصل تلقائيا", url=link)],[InlineKeyboardButton("🔄 | واحد تاني قديم", callback_data="proxy_old")],[InlineKeyboardButton("⌨️ | رجوع", callback_data="main")]]), parse_mode="Markdown")
-    elif data == "proxy_paid":
-        await query.edit_message_text("💎 بروكسي مدفوع VIP - 50 جنيه بس\n\n✅ 20 بروكسي VIP مخصص\n✅ سرعة خيالية\n✅ مبيقطعش ابداً\n✅ مخصص ليك لوحدك\n✅ دعم 24 ساعة\n\nالناس كلها بتشتريه عشان المجاني بيقطع 👇", reply_markup=paid_keyboard())
-    elif data == "my_paid":
-        await send_paid_proxy(uid, context, is_new=False)
-        await query.edit_message_text("✅ بعتلك بروكسيك المدفوع في الخاص 💎", reply_markup=main_keyboard(uid))
-    elif data == "buy_50":
-        context.user_data["plan"] = "مدفوع VIP - 50 جنيه"
-        await query.edit_message_text(
-            f"💎 اخترت باقة: مدفوع VIP\n💰 السعر: {PAID_PRICE} بس\n\n✅ سرعة خيالية\n✅ مبيقطعش\n✅ مخصص ليك\n\n💳 ادفع على:\n📱 فودافون كاش: `{VODAFONE_CASH}`\n🏦 انستا باي: `{INSTAPAY}`\n\nبعد الدفع دوس على زرار (بعت الفلوس) وابعت سكرين شوت التحويل 👇",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("✅ بعت الفلوس - ابعت الاسكرين", callback_data="paid_send_proof")],
-                [InlineKeyboardButton("⌨️ | رجوع", callback_data="main")],
-            ]), parse_mode="Markdown")
-        return PAID_PROOF
-    elif data == "paid_send_proof":
-        await query.edit_message_text("📸 ابعت سكرين شوت التحويل دلوقتي، والاونر هيفعلك في دقايق 💎", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⌨️ | رجوع", callback_data="main")]]))
-        return PAID_PROOF
-    elif data == "invite":
-        link = f"https://t.me/{(await context.bot.get_me()).username}?start=ref_{uid}"
-        count = REFERRALS.get(uid, 0)
-        await query.edit_message_text(
-            f"🎁 دعوة صحابك وخد مدفوع مجاني\n\n👥 جبت لحد دلوقتي: {count}/3\n🎯 هات 3 وهتاخد VIP مجاني\n\n🔗 لينك الدعوة بتاعك:\n`{link}`",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⌨️ | رجوع", callback_data="main")]]), parse_mode="Markdown")
-    elif data == "rate":
-        await query.edit_message_text("⭐ قيم البوت من 1 لـ 5 👇", reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("⭐", callback_data="rate_1"), InlineKeyboardButton("⭐⭐", callback_data="rate_2"), InlineKeyboardButton("⭐⭐⭐", callback_data="rate_3")],
-            [InlineKeyboardButton("⭐⭐⭐⭐", callback_data="rate_4"), InlineKeyboardButton("⭐⭐⭐⭐⭐", callback_data="rate_5")],
-            [InlineKeyboardButton("⌨️ | رجوع", callback_data="main")],
-        ]))
-    elif data.startswith("rate_"):
-        stars = data.replace("rate_", "")
-        await query.edit_message_text(f"❤️ شكراً على تقييمك {stars} نجوم! نورتنا", reply_markup=main_keyboard(uid))
-        await context.bot.send_message(chat_id=OWNER_ID, text=f"⭐ تقييم جديد: {stars} نجوم\nمن: @{query.from_user.username} | {uid}")
-    elif data == "admin_stats":
-        if uid != OWNER_ID: return
-        await query.edit_message_text(f"📊 احصائيات الاونر 👑\n\n👥 المستخدمين: {len(USERS)}\n💰 طلبات مدفوعة: {TOTAL_PAID_ORDERS}\n🆓 مجاني اتبعت: {TOTAL_FREE_USED}\n💎 مشتركين VIP: {len(PAID_USERS)}\n📩 رسايل: {len(LAST_MSGS)}", reply_markup=admin_keyboard())
-    elif data == "admin_last":
-        if uid != OWNER_ID: return
-        txt = "📩 اخر الرسايل:\n\n" + "\n".join([f"{k}: {v[:80]}" for k,v in list(LAST_MSGS.items())[-10:]]) if LAST_MSGS else "مفيش رسايل"
-        await query.edit_message_text(txt, reply_markup=admin_keyboard())
-    elif data == "admin_broadcast":
-        if uid != OWNER_ID: return
-        await query.edit_message_text("📢 ابعت رسالة الاذاعة:", reply_markup=admin_keyboard()); return BROADCAST
-    elif data == "admin_reply":
-        if uid != OWNER_ID: return
-        context.user_data["is_activate"] = False
-        await query.edit_message_text("💬 ابعت ايدي الشخص اللي عايز ترد عليه:", reply_markup=admin_keyboard()); return REPLY_ID
-    elif data == "admin_activate":
-        if uid != OWNER_ID: return
-        context.user_data["is_activate"] = True
-        await query.edit_message_text("✅ ابعت ايدي الشخص اللي دفع:", reply_markup=admin_keyboard()); return REPLY_ID
-    elif data == "job":
-        await query.edit_message_text("💼 توظيف\n\nابعت رسالة واحدة فيها:\nاسمك - سنك - بتعرف تعمل ايه - رقمك", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⌨️ | رجوع", callback_data="main")]])); return JOB
-    elif data == "complaint":
-        await query.edit_message_text("📩 خدمة عملاء\n\nابعت مشكلتك بالتفصيل", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⌨️ | رجوع", callback_data="main")]])); return COMPLAINT
+    # اونر
+    if data=="owner_panel":
+        if not is_owner: await q.answer("للاونر بس 👑", show_alert=True); return
+        await q.edit_message_text(f"👑 **لوحة الاونر**\n\n👤 @{OWNER_USERNAME}\n🆔 `{OWNER_ID}`\n👥 المستخدمين: `{len(users_db)}`\n🪙 اجمالي النقاط: `{sum(user_points.values())}`\n📢 @yuoe80", reply_markup=owner_kb(), parse_mode="Markdown"); return
+    if data=="broadcast":
+        if not is_owner: return
+        broadcast_mode.add(uid)
+        await q.edit_message_text("📢 **ابعت الرسالة اللي هتروح للكل**", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ الغاء", callback_data="back")]])); return
+    if data=="users_count":
+        if not is_owner: return
+        await q.edit_message_text(f"👥 **المستخدمين:** `{len(users_db)}`\n🪙 النقاط: `{sum(user_points.values())}`", reply_markup=owner_kb(), parse_mode="Markdown"); return
+    if data=="give_all":
+        if not is_owner: return
+        for u in users_db: user_points[u]=user_points.get(u,0)+10
+        await q.answer("اديت 10 نقاط للكل 🎁"); await q.edit_message_text("✅ اديت 10 نقاط لكل المستخدمين", reply_markup=owner_kb()); return
+    if data=="back":
+        await q.edit_message_text(WELCOME.format(rank=get_rank(user_points.get(uid,0)), pts=user_points.get(uid,0), time=datetime.now().strftime("%H:%M"), name=q.from_user.first_name, owner_tag="👑 **انت الاونر**" if is_owner else ""), reply_markup=main_kb(is_owner, uid), parse_mode="Markdown"); return
+    if data=="countries":
+        await q.edit_message_text("🌍 **اختار الدولة:**", reply_markup=countries_kb()); return
+    if data=="refresh":
+        await q.answer("تم التحديث ✅")
+        await q.edit_message_text(WELCOME.format(rank=get_rank(user_points.get(uid,0)), pts=user_points.get(uid,0), time=datetime.now().strftime("%H:%M"), name=q.from_user.first_name, owner_tag=""), reply_markup=main_kb(is_owner, uid), parse_mode="Markdown"); return
+    if data=="stats":
+        h=len(fetch_all(SOURCES_HTTP)); s=len(fetch_all(SOURCES_SOCKS5))
+        await q.edit_message_text(f"📊 **الاحصائيات**\n\n🔥 HTTP: `{h}`\n⚡ SOCKS5: `{s}`\n👥 المستخدمين: `{len(users_db)}`\n🪙 نقاطك: `{user_points.get(uid,0)}`\n📢 @yuoe80\n👑 @adi_amr", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ رجوع", callback_data="back")]]), parse_mode="Markdown"); return
+    if data=="mtproto":
+        host,port,secret=random.choice([("142.93.154.15","443","ee00000000000000000000000000000000000000000000000000000000000000"),("91.108.56.100","443","ee32b920a1a9c8e4d1a5a1b8b5b2b3b4b5b6b7b8b9babbbcbdbebf000000")])
+        link=f"https://t.me/proxy?server={host}&port={port}&secret={secret}"
+        kb=InlineKeyboardMarkup([[InlineKeyboardButton("🔗 اتصل", url=link)],[InlineKeyboardButton("🔄 تاني", callback_data="mtproto")],[InlineKeyboardButton("⬅️ رجوع", callback_data="back")]])
+        await q.edit_message_text(f"🚀 **MTProto**\n\nServer: `{host}`\nPort: `{port}`", reply_markup=kb, parse_mode="Markdown"); return
+    if data.startswith("save_"):
+        count=100 if data=="save_100" else 500
+        await q.answer("بحفظ... ⏳")
+        proxies=fetch_all(SOURCES_HTTP)[:count]
+        txt=f"# NIDA PROXY DELUXE - {len(proxies)} Proxy\n# Channel: @yuoe80\n# Owner: @adi_amr\n# Date: {datetime.now()}\n\n"+"\n".join(proxies)
+        file=io.BytesIO(txt.encode()); file.name=f"proxies_{count}.txt"
+        await context.bot.send_document(chat_id=q.message.chat_id, document=file, caption=f"💾 **{len(proxies)} بروكسي**\n📢 @yuoe80", reply_markup=main_kb(is_owner, uid), parse_mode="Markdown"); return
 
-async def receive_job(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user=update.effective_user; USERS.add(user.id); text=update.message.text; LAST_MSGS[user.id]=f"[توظيف] {text}"
-    await update.message.reply_text("✅ تم استلام طلب التوظيف 💼❤️", reply_markup=main_keyboard(user.id))
-    await context.bot.send_message(chat_id=OWNER_ID, text=f"📝 توظيف جديد\n👤 @{user.username} | {user.first_name}\n🆔 `{user.id}`\n\n{text}")
-    return ConversationHandler.END
-
-async def receive_complaint(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user=update.effective_user; USERS.add(user.id); text=update.message.text; LAST_MSGS[user.id]=f"[شكوى] {text}"
-    await update.message.reply_text("✅ تم استلام رسالتك 📩❤️", reply_markup=main_keyboard(user.id))
-    await context.bot.send_message(chat_id=OWNER_ID, text=f"📩 شكوى جديدة\n👤 @{user.username}\n🆔 `{user.id}`\n\n{text}")
-    return ConversationHandler.END
-
-async def receive_proof(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    global TOTAL_PAID_ORDERS
-    user=update.effective_user; plan=context.user_data.get("plan","مدفوع VIP - 50 جنيه")
-    TOTAL_PAID_ORDERS += 1
-    if update.message.photo:
-        await update.message.reply_text("✅ تم استلام الاسكرين! الاونر هيراجع ويفعلك في دقايق 💎", reply_markup=main_keyboard(user.id))
-        await context.bot.send_photo(chat_id=OWNER_ID, photo=update.message.photo[-1].file_id, caption=f"💰 دفع جديد! {PAID_PRICE}\n\n👤 @{user.username} | {user.first_name}\n🆔 `{user.id}`\n💎 الباقة: {plan}\n\nعشان تفعله: /admin -> تفعيل اشتراك -> ابعت ايديه")
-    elif update.message.text:
-        await update.message.reply_text("📸 ابعت سكرين شوت مش كلام", reply_markup=main_keyboard(user.id))
-        return PAID_PROOF
-    return ConversationHandler.END
-
-async def receive_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id != OWNER_ID: return ConversationHandler.END
-    text=update.message.text; c=0
-    for uid in list(USERS):
-        try: await context.bot.send_message(chat_id=uid, text=f"📢 رسالة من الاونر عدي عمرو:\n\n{text}"); c+=1
-        except: pass
-    await update.message.reply_text(f"✅ اتبعت لـ {c} شخص", reply_markup=admin_keyboard()); return ConversationHandler.END
-
-async def receive_reply_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data["reply_to"]=update.message.text.strip()
-    if context.user_data.get("is_activate"):
-        target=context.user_data["reply_to"]
+    await q.answer("بلم... ⏳")
+    user_points[uid]=user_points.get(uid,0)+1
+    if data=="fast":
+        fast=get_fast_speed(SOURCES_HTTP, 3); p,ms=fast[0] if fast else ("مفيش",0)
+        await q.edit_message_text(f"✅ **بروكسي شغال**\n\n┌ IP: `{p.split(':')[0] if ':' in p else p}`\n├ Port: `{p.split(':')[1] if ':' in p else ''}`\n├ السرعة: `{ms}ms`\n└ 🪙 +1 نقطة\n\n📢 @yuoe80", reply_markup=back_kb(), parse_mode="Markdown"); return
+    if data=="bulk_http":
+        fast=get_fast_speed(SOURCES_HTTP, 10); txt="📦 **10 HTTP:**\n\n"+"\n".join([f"├ `{p}` - {ms}ms ✅" for p,ms in fast]); await q.edit_message_text(txt, reply_markup=back_kb(), parse_mode="Markdown"); return
+    if data=="bulk_socks5":
+        fast=get_fast_speed(SOURCES_SOCKS5, 10); txt="⚡ **10 SOCKS5:**\n\n"+"\n".join([f"├ `{p}` - {ms}ms ✅" for p,ms in fast]); await q.edit_message_text(txt, reply_markup=back_kb(), parse_mode="Markdown"); return
+    if data=="bulk_socks4":
+        fast=get_fast_speed(SOURCES_SOCKS4, 10); txt="🔌 **10 SOCKS4:**\n\n"+"\n".join([f"├ `{p}` - {ms}ms ✅" for p,ms in fast]); await q.edit_message_text(txt, reply_markup=back_kb(), parse_mode="Markdown"); return
+    if data.startswith("country_"):
+        country=data.replace("country_","")
+        url=f"https://api.proxyscrape.com/v2/?request=getproxies&protocol=http&timeout=5000&country={country}&ssl=all&anonymity=all"
         try:
-            PAID_USERS.add(int(target))
-            await send_paid_proxy(int(target), context, is_new=True)
-            await update.message.reply_text("✅ تم تفعيله وبعتله البروكسي المدفوع 💎", reply_markup=admin_keyboard())
-        except: await update.message.reply_text("❌ معرفتش ابعتله، يمكن معملش /start", reply_markup=admin_keyboard())
-        return ConversationHandler.END
-    await update.message.reply_text("تمام، ابعت الرسالة:"); return REPLY_MSG
+            r=requests.get(url, timeout=10); proxies=[l.strip() for l in r.text.splitlines() if ":" in l][:8]
+            txt=f"🌍 **{country}:**\n\n"+"\n".join([f"├ `{p}`" for p in proxies]); await q.edit_message_text(txt, reply_markup=back_kb(), parse_mode="Markdown")
+        except: await q.edit_message_text("حاول تاني", reply_markup=back_kb()); return
 
-async def receive_reply_msg(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    target=context.user_data.get("reply_to"); text=update.message.text
-    try: await context.bot.send_message(chat_id=int(target), text=f"💬 رد من الاونر عدي عمرو:\n\n{text}"); await update.message.reply_text("✅ تم الارسال", reply_markup=admin_keyboard())
-    except: await update.message.reply_text("❌ معرفتش ابعتله", reply_markup=admin_keyboard())
-    return ConversationHandler.END
+async def handle_msg(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid=update.message.from_user.id; users_db.add(uid)
+    if is_owner_user(update.message.from_user) and uid in broadcast_mode:
+        broadcast_mode.remove(uid); sent=0
+        for user_id in list(users_db):
+            try: await context.bot.copy_message(chat_id=user_id, from_chat_id=uid, message_id=update.message.message_id); sent+=1
+            except: pass
+        await update.message.reply_text(f"✅ **اذاعة تمت** - وصلت لـ `{sent}`", parse_mode="Markdown", reply_markup=main_kb(True, uid)); return
+    text=update.message.text.strip() if update.message.text else ""
+    if ":" in text and len(text)<25:
+        await update.message.reply_text("🔍 بفحصه... ⏳")
+        res=check_proxy_speed(text)
+        if res: await update.message.reply_text(f"✅ شغال\n`{text}`\n⚡ السرعة: `{res[1]}ms`", parse_mode="Markdown", reply_markup=main_kb(is_owner_user(update.message.from_user), uid))
+        else: await update.message.reply_text(f"❌ بايظ\n`{text}`", parse_mode="Markdown", reply_markup=main_kb(is_owner_user(update.message.from_user), uid))
 
-async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("تمام 👇", reply_markup=main_keyboard()); return ConversationHandler.END
+application=Application.builder().token(TOKEN_BOT).build()
+application.add_handler(CommandHandler("start", start))
+application.add_handler(CallbackQueryHandler(button))
+application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_msg))
 
-def main():
-    app=Application.builder().token(TOKEN).build()
-    conv=ConversationHandler(
-        entry_points=[CallbackQueryHandler(button_handler), CommandHandler("admin", admin_cmd)],
-        states={
-            JOB:[MessageHandler(filters.TEXT & ~filters.COMMAND, receive_job)],
-            COMPLAINT:[MessageHandler(filters.TEXT & ~filters.COMMAND, receive_complaint)],
-            BROADCAST:[MessageHandler(filters.TEXT & ~filters.COMMAND, receive_broadcast)],
-            REPLY_ID:[MessageHandler(filters.TEXT & ~filters.COMMAND, receive_reply_id)],
-            REPLY_MSG:[MessageHandler(filters.TEXT & ~filters.COMMAND, receive_reply_msg)],
-            PAID_PROOF:[MessageHandler(filters.PHOTO | filters.TEXT & ~filters.COMMAND, receive_proof)],
-        },
-        fallbacks=[CommandHandler("cancel", cancel)], allow_reentry=True)
-    app.add_handler(CommandHandler("start", start)); app.add_handler(CommandHandler("admin", admin_cmd)); app.add_handler(conv); app.add_handler(CallbackQueryHandler(button_handler))
-    print("Bot شغال... ⚡"); app.run_polling(poll_interval=0.3, timeout=10, drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
+@app_flask.route('/')
+def home(): return "NIDA PROXY DELUXE شغال ✅ @yuoe80 Owner: @adi_amr"
+@app_flask.route('/webhook', methods=['POST'])
+async def webhook():
+    update=Update.de_json(request.get_json(force=True), application.bot)
+    await application.process_update(update); return "ok"
 
-if __name__=="__main__":
-    threading.Thread(target=run_flask, daemon=True).start(); main()
+if __name__=='__main__': app_flask.run(host="0.0.0.0", port=int(os.environ.get("PORT",5000)))
