@@ -1,4 +1,4 @@
-import os, re, requests, asyncio, yt_dlp, random, math
+import os, re, requests, asyncio, yt_dlp, random, threading
 from datetime import date, datetime
 from flask import Flask, request
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
@@ -6,27 +6,24 @@ from telegram.ext import Application, CommandHandler, CallbackQueryHandler, Cont
 from PIL import Image, ImageDraw, ImageFont
 import io
 
-# ============ بياناتك المحفوظة ============
+# ============ بياناتك ============
 TOKEN_BOT = os.getenv("TOKEN_BOT")
 OWNER_ID = 8188263997
 OWNER_USERNAME = "adi_amr"
 CHANNEL_USERNAME = "yuoe80"
 CHANNEL_LINK = "https://t.me/yuoe80"
-WEBHOOK_URL = os.getenv("WEBHOOK_URL")
 
 app_flask = Flask(__name__)
 
-# ============ الداتا ============
 users_db = set()
 user_points = {}
 user_last_daily = {}
 user_referrals = {}
 user_names = {}
-user_state = {}  # create_video / support / broadcast / reply
-support_tickets = {}  # ticket_id -> {user_id, text, status}
+user_state = {}
+support_tickets = {}
 last_video_url = {}
-broadcast_mode = set()
-reply_to_user = {}  # owner_id -> user_id to reply
+reply_to_user = {}
 
 # ============ ادوات ============
 def expand_url(url):
@@ -60,7 +57,7 @@ async def is_subscribed(context, user_id):
     except:
         return True
 
-# ============ الكيبوردات - كله ازرار ============
+# ============ الكيبوردات ============
 def subscribe_kb():
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("📢 اشترك في القناة | @yuoe80", url=CHANNEL_LINK)],
@@ -139,7 +136,6 @@ def owner_tickets_kb():
 def back_kb(cb="back"):
     return InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ رجوع", callback_data=cb)]])
 
-# ============ نصوص ============
 WELCOME = """
 ╔══════════════════════╗
    ✨ **NIDA ULTRA BOT** ✨
@@ -183,9 +179,8 @@ ABOUT_TEXT = """
 🆔 **ايدي الاونر:** 8188263997
 """
 
-# ============ انشاء فيديو - توليد صورة / فيديو ============
+# ============ انشاء فيديو ============
 def create_video_image(text, style="general"):
-    # الوان حسب الستايل
     styles = {
         "general": [(30,30,60), (80,20,120)],
         "love": [(120,20,60), (200,50,100)],
@@ -203,17 +198,14 @@ def create_video_image(text, style="general"):
         g = int(c1[1] + (c2[1]-c1[1]) * y / H)
         b = int(c1[2] + (c2[2]-c1[2]) * y / H)
         draw.line([(0, y), (W, y)], fill=(r, g, b))
-    # زخرفة
     for i in range(5):
-        draw.ellipse([random.randint(0,W)-100, random.randint(0,H)-100, random.randint(0,W)+100, random.randint(0,H)+100], outline=(255,255,255,30), width=3)
-    # النص
+        draw.ellipse([random.randint(0,W)-100, random.randint(0,H)-100, random.randint(0,W)+100, random.randint(0,H)+100], outline=(255,255,255), width=3)
     try:
         font_big = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 70)
         font_small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 35)
     except:
         font_big = ImageFont.load_default()
         font_small = ImageFont.load_default()
-    # تقسيم النص
     words = text.split()
     lines = []
     cur = ""
@@ -294,7 +286,6 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.edit_message_text("🔒 اشترك الاول\n\n📢 https://t.me/yuoe80", reply_markup=subscribe_kb())
         return
 
-    # ===== القائمة الرئيسية =====
     if data == "back":
         user_state.pop(uid, None)
         await q.edit_message_text(WELCOME.format(name=q.from_user.first_name, rank=get_rank(user_points.get(uid,0)), pts=user_points.get(uid,0), owner_tag="👑 **انت الاونر**" if is_owner else ""), reply_markup=main_kb(is_owner, uid), parse_mode="Markdown")
@@ -304,7 +295,6 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.edit_message_text(f"👤 **بروفايلك**\n\n👤 الاسم: {q.from_user.first_name}\n🆔 ايديك: `{uid}`\n🪙 نقاطك: `{user_points.get(uid,0)}`\n🏆 رتبتك: {get_rank(user_points.get(uid,0))}\n👥 دعيت: `{user_referrals.get(uid,0)}`\n📢 @yuoe80", reply_markup=back_kb(), parse_mode="Markdown")
         return
 
-    # ===== القسم الاول - تنزيل =====
     if data == "section_download":
         await q.edit_message_text("📥 **قسم التنزيل - كل المنصات**\n\n✅ **بيشتغل مع اي لينك مختصر**\nbit.ly - cutt.ly - vt.tiktok.com - t.co - s.id\nانا هفكه واجيب الاصلي\n\n**اختار المنصة او ابعت اللينك على طول 👇**\n\n💡 لو عايز صوت اكتب بعد اللينك `صوت`\n💡 لو عايز صور اكتب بعد اللينك `صور`", reply_markup=download_kb(), parse_mode="Markdown")
         return
@@ -326,7 +316,6 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.edit_message_text("🎵 **تحويل لصوت MP3**\n\nابعت اللينك واكتب بعده `صوت`\n\nمثال:\n`https://youtube.com/xxx صوت`", reply_markup=back_kb("section_download"), parse_mode="Markdown")
         return
 
-    # ===== القسم الثاني - انشاء فيديو =====
     if data == "section_create":
         await q.edit_message_text("🎬 **قسم انشاء الفيديوهات**\n\nاكتب اللي عايزه وانا اعملهولك فيديو جاهز للنشر ✨\n\n**اختار نوع الفيديو:**", reply_markup=create_kb(), parse_mode="Markdown")
         return
@@ -338,7 +327,6 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.edit_message_text(f"{title}\n\n✍️ **اكتب النص اللي عايز الفيديو بيه دلوقتي**\n\nمثال:\n`بحبك يا امي`\n`النجاح مش صدفة`\n`عيد ميلاد سعيد يا احمد`\n\nهعملهولك صورة / فيديو جاهز بجودة عالية ✨", reply_markup=back_kb("section_create"), parse_mode="Markdown")
         return
 
-    # ===== القسم الثالث - الدعم =====
     if data == "section_support":
         await q.edit_message_text("🆘 **قسم الدعم والتواصل**\n\nاكتب مشكلتك والاونر @adi_amr هيرد عليك كانه بيكلمك مباشرة 💬\n\n**اختار نوع المشكلة:**", reply_markup=support_kb(), parse_mode="Markdown")
         return
@@ -355,7 +343,6 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.edit_message_text(txt, reply_markup=back_kb("section_support"), parse_mode="Markdown")
         return
 
-    # ===== عام =====
     if data == "daily":
         today = str(date.today())
         if user_last_daily.get(uid) == today:
@@ -390,7 +377,6 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.edit_message_text(ABOUT_TEXT, reply_markup=back_kb(), parse_mode="Markdown")
         return
 
-    # ===== الاونر - كله ازرار =====
     if data == "owner_panel":
         if not is_owner:
             await q.answer("للاونر بس 👑", show_alert=True); return
@@ -479,9 +465,8 @@ async def handle_msg(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_names[uid] = update.message.from_user.first_name
     is_owner = is_owner_user(update.message.from_user)
     text = update.message.text.strip() if update.message.text else ""
-
-    # الاونر - اذاعة
     state = user_state.get(uid, {})
+
     if is_owner and state.get("action") == "broadcast":
         user_state.pop(uid, None)
         sent = 0
@@ -493,7 +478,6 @@ async def handle_msg(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(f"✅ **اذاعة تمت** - وصلت لـ `{sent}`", parse_mode="Markdown", reply_markup=main_kb(True, uid))
         return
 
-    # الاونر - رد على تذكرة
     if is_owner and state.get("action") == "reply_ticket":
         tid = state.get("ticket_id")
         target = reply_to_user.get(uid)
@@ -508,12 +492,10 @@ async def handle_msg(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     await update.message.reply_text("❌ المستخدم قافل البوت", reply_markup=owner_kb())
         return
 
-    # تحقق اشتراك
     if not await is_subscribed(context, uid) and not is_owner:
         await update.message.reply_text("🔒 اشترك الاول\n\n📢 https://t.me/yuoe80", reply_markup=subscribe_kb())
         return
 
-    # انشاء فيديو
     if state.get("action") == "create_video":
         style = state.get("style", "general")
         user_state.pop(uid, None)
@@ -528,20 +510,17 @@ async def handle_msg(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await wait.edit_text("❌ حصل مشكلة، جرب نص اقصر", reply_markup=main_kb(is_owner, uid))
         return
 
-    # دعم
     if state.get("action") == "support":
         stype = state.get("type", "🆘 دعم")
         user_state.pop(uid, None)
         tid = str(len(support_tickets)+1).zfill(3)
         support_tickets[tid] = {"user_id": uid, "user_name": update.message.from_user.first_name, "type": stype, "text": text, "status": "new", "time": str(datetime.now())}
-        # ابعت للاونر
         try:
             await context.bot.send_message(OWNER_ID, f"🆘 **تذكرة جديدة #{tid}**\n\n👤 من: {update.message.from_user.first_name} - `{uid}`\n📌 النوع: {stype}\n💬 الرسالة:\n{text}\n\nدوس على التذكرة للرد", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(f"💬 رد على #{tid}", callback_data=f"ticket_{tid}")]]), parse_mode="Markdown")
         except: pass
         await update.message.reply_text(f"✅ **تم استلام رسالتك!**\n\n🎫 رقم التذكرة: `#{tid}`\n📌 النوع: {stype}\n\nالاونر @adi_amr هيرد عليك هنا في البوت قريب جدا 💬\n\n📢 @yuoe80", parse_mode="Markdown", reply_markup=main_kb(is_owner, uid))
         return
 
-    # تنزيل - لو لينك
     if "http" in text:
         match = re.search(r'https?://\S+', text)
         if not match: return
@@ -552,7 +531,6 @@ async def handle_msg(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             real_url = expand_url(url)
             last_video_url[uid] = real_url
-
             if is_images:
                 opts = {'quiet': True, 'noplaylist': True, 'skip_download': True}
                 with yt_dlp.YoutubeDL(opts) as ydl:
@@ -567,7 +545,6 @@ async def handle_msg(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     user_points[uid] = user_points.get(uid,0)+2
                     await update.message.reply_text("✅ **خلصت!** 🪙 +2 نقطة", reply_markup=main_kb(is_owner, uid))
                     return
-
             if is_audio:
                 await wait.edit_text("🎵 **بحول لصوت MP3... جودة عالية**")
                 filename, info = await asyncio.to_thread(download_audio_only, real_url)
@@ -576,7 +553,6 @@ async def handle_msg(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 user_points[uid] = user_points.get(uid,0)+1
                 await wait.delete()
                 return
-
             filename, info = await asyncio.to_thread(download_video, real_url)
             await wait.edit_text("📤 **ببعت الفيديو بجودة عالية...**")
             title = info.get('title','فيديو'); uploader = info.get('uploader','')
@@ -593,9 +569,9 @@ async def handle_msg(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await wait.edit_text("❌ **مش قادر انزل اللينك ده**\n\nجرب:\n- اتأكد ان الفيديو مش خاص\n- جرب لينك تاني\n- لو مختصر ابعت الاصلي\n\n🆘 لو فضل يعلق دوس الدعم وكلم @adi_amr", reply_markup=main_kb(is_owner, uid))
         return
 
-    # لو مش لينك ولا حالة
     await update.message.reply_text("👇 **اختار من الازرار**\n\n📥 تنزيل - ابعت لينك\n🎬 انشاء - اكتب فكرتك\n🆘 دعم - اكتب مشكلتك", reply_markup=main_kb(is_owner, uid))
 
+# ============ التشغيل النهائي - Polling ============
 application = Application.builder().token(TOKEN_BOT).build()
 application.add_handler(CommandHandler("start", start))
 application.add_handler(CallbackQueryHandler(button))
@@ -605,22 +581,17 @@ application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_m
 def home():
     return "NIDA ULTRA شغال ✅ @yuoe80 Owner: @adi_amr"
 
-@app_flask.route('/webhook', methods=['POST'])
-async def webhook():
-    try:
-        update = Update.de_json(request.get_json(force=True), application.bot)
-        await application.process_update(update)
-    except Exception as e:
-        print(e)
-    return "ok"
+def run_bot():
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    loop.run_until_complete(application.initialize())
+    loop.run_until_complete(application.start())
+    print("✅ البوت اشتغل Polling - مستني رسايل")
+    loop.run_until_complete(application.updater.start_polling(drop_pending_updates=True))
+    loop.run_forever()
 
-@app_flask.route('/setwebhook')
-def setwebhook():
-    async def _set():
-        await application.initialize()
-        await application.bot.set_webhook(url=WEBHOOK_URL)
-        return f"تم ✅ Webhook: {WEBHOOK_URL}"
-    return asyncio.run(_set())
+threading.Thread(target=run_bot, daemon=True).start()
 
 if __name__ == '__main__':
-    app_flask.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
+    port = int(os.environ.get("PORT", 5000))
+    app_flask.run(host="0.0.0.0", port=port)
