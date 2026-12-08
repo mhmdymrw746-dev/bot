@@ -1,7 +1,7 @@
 # ==========================================
 # بوت عدي - تنزيل فيديوهات كامل
 # تيك توك - ريلز - شورتس - فيسبوك
-# ازرار + ارقام + روابط مختصرة + مجموعات
+# ازرار + ارقام + روابط مختصرة + مجموعات + تنبيه الأونر
 # ==========================================
 
 import os
@@ -15,6 +15,9 @@ app = Flask(__name__)
 TOKEN = os.environ.get("WHATSAPP_TOKEN")
 PHONE_ID = os.environ.get("PHONE_NUMBER_ID")
 VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "odi123")
+
+# رقم الأونر - عدي
+OWNER_NUMBER = "201118093542"
 
 # ---------- ارسال نص ----------
 def send_text(to_number, message_text):
@@ -91,9 +94,15 @@ def download_video(original_url):
         return file_name
     return None
 
+# ---------- تنبيه الأونر ----------
+def notify_owner(from_number, text):
+    if from_number != OWNER_NUMBER:
+        send_text(OWNER_NUMBER, f"📩 حد جديد بعت للبوت\nرقمه: {from_number}\nقال: {text}")
+
 # ---------- معالجة الرسائل ----------
 def handle_message(from_number, text):
     text = text.strip()
+    notify_owner(from_number, text)
 
     # لو لينك
     if "http" in text:
