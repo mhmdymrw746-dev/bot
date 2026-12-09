@@ -1,10 +1,20 @@
 # =================================================
-# بوت عدي - الكود النهائي V4 - شغال 100%
+# بوت عدي - الكود النهائي V5 - بيمسح السيشن لوحده
 # رقم البوت: +58 426-1452444
 # الاونر: عدي +20 1118093542
 # =================================================
-import os, subprocess, json, threading
+import os, subprocess, json, threading, shutil
 from flask import Flask
+
+# ===== امسح السيشن القديم عشان يطلب كود جديد =====
+# خليها True دلوقتي عشان يطلع الكود
+# بعد ما تربط البوت، خليها False واعمل Deploy تاني
+DELETE_SESSION = True
+
+if DELETE_SESSION:
+    shutil.rmtree('session', ignore_errors=True)
+    shutil.rmtree('index.js', ignore_errors=True)
+    print("🗑️ مسحت الـ session القديم - هيطلب كود جديد")
 
 # ===== 1. سيرفر وهمي عشان Render يشوف بورت مفتوح =====
 app = Flask(__name__)
@@ -26,7 +36,7 @@ print("🌐 سيرفر الويب اشتغل عشان Render")
 with open("package.json", "w", encoding="utf-8") as f:
     json.dump({
         "name": "odi-bot",
-        "version": "4.0.0",
+        "version": "5.0.0",
         "dependencies": {
             "@whiskeysockets/baileys": "6.7.18",
             "pino": "9.3.2",
@@ -67,7 +77,6 @@ async function start() {
 
   sock.ev.on('creds.update', saveCreds);
 
-  // ===== نظام الاكواد النهائي =====
   async function requestCode() {
     if (state.creds.registered) return;
     if (isPairing) return;
