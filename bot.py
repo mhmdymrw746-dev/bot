@@ -1,15 +1,32 @@
 # =================================================
-# بوت عدي PRO MAX V3 - مراجع ومصلح
+# بوت عدي - الكود النهائي V4 - شغال 100%
 # رقم البوت: +58 426-1452444
 # الاونر: عدي +20 1118093542
 # =================================================
-import os, subprocess, json, sys
+import os, subprocess, json, threading
+from flask import Flask
 
-# 1. package.json بيتعمل لوحده
+# ===== 1. سيرفر وهمي عشان Render يشوف بورت مفتوح =====
+app = Flask(__name__)
+@app.route('/')
+def home():
+    return 'بوت عدي شغال 🔥'
+@app.route('/ping')
+def ping():
+    return 'ok'
+
+def run_web():
+    port = int(os.environ.get('PORT', 10000))
+    app.run(host='0.0.0.0', port=port)
+
+threading.Thread(target=run_web, daemon=True).start()
+print("🌐 سيرفر الويب اشتغل عشان Render")
+
+# ===== 2. package.json =====
 with open("package.json", "w", encoding="utf-8") as f:
     json.dump({
         "name": "odi-bot",
-        "version": "3.0.0",
+        "version": "4.0.0",
         "dependencies": {
             "@whiskeysockets/baileys": "6.7.18",
             "pino": "9.3.2",
@@ -50,7 +67,7 @@ async function start() {
 
   sock.ev.on('creds.update', saveCreds);
 
-  // ===== نظام الاكواد المصلح =====
+  // ===== نظام الاكواد النهائي =====
   async function requestCode() {
     if (state.creds.registered) return;
     if (isPairing) return;
@@ -65,8 +82,7 @@ async function start() {
         console.log('==========================================');
         console.log('افتح واتساب +58 426-1452444');
         console.log('الاعدادات > الاجهزة المرتبطة > ربط جهاز');
-        console.log('اختار "ربط برقم الهاتف" واكتب الكود');
-        console.log('الكود بيخلص بعد 60 ثانية');
+        console.log('اختار ربط برقم الهاتف واكتب الكود');
         console.log('==========================================');
         isPairing = false;
         return;
@@ -82,26 +98,22 @@ async function start() {
   sock.ev.on('connection.update', (u) => {
     const { connection, lastDisconnect } = u;
     console.log('[CONNECTION] الحالة:', connection);
-    if (connection === 'connecting' && !state.creds.registered) {
-      requestCode();
-    }
+    if (connection === 'connecting' && !state.creds.registered) requestCode();
     if (connection === 'open') {
       console.log('✅ البوت اشتغل - ' + BOT_NAME);
-      sock.sendMessage(OWNER_NUMBER, { text: '✅ البوت اشتغل يا عدي 🔥\nجاهز يستقبل لينكات دلوقتي' }).catch(() => {});
+      sock.sendMessage(OWNER_NUMBER, { text: '✅ البوت اشتغل يا عدي 🔥\nجاهز يستقبل لينكات' }).catch(() => {});
     }
     if (connection === 'close') {
       const status = lastDisconnect?.error?.output?.statusCode;
       console.log('[CONNECTION] اتقفل، كود:', status);
       if (status === DisconnectReason.loggedOut) {
-        console.log('❌ اتعمل تسجيل خروج - امسح فولدر session واعمل Restart');
+        console.log('❌ اتعمل تسجيل خروج - امسح session واعمل Restart');
       } else {
-        console.log('هعيد الاتصال بعد 5 ثواني...');
         setTimeout(start, 5000);
       }
     }
   });
 
-  // ===== فك الروابط المختصرة =====
   async function unshort(url) {
     try {
       const res = await fetch(url, { method: 'HEAD', redirect: 'follow', signal: AbortSignal.timeout(10000) });
@@ -110,7 +122,6 @@ async function start() {
     return url;
   }
 
-  // ===== تنزيل =====
   function download(url, from, isAudio) {
     const ext = isAudio ? 'mp3' : 'mp4';
     const file = `dl_${Date.now()}.${ext}`;
@@ -120,7 +131,7 @@ async function start() {
       : `yt-dlp -f "best[height<=720]/best" --merge-output-format mp4 --no-playlist -o "${file}" "${safeUrl}"`;
     exec(cmd, { timeout: 120000 }, async (err) => {
       if (err || !fs.existsSync(file)) {
-        await sock.sendMessage(from, { text: '❌ مقدرتش انزل ده.\n\nاتأكد ان:\n- اللينك صح\n- الفيديو عام مش خاص\n- جرب لينك تاني' }).catch(() => {});
+        await sock.sendMessage(from, { text: '❌ مقدرتش انزل ده.\nاتأكد ان اللينك صح والفيديو عام مش خاص' }).catch(() => {});
         return;
       }
       const size = fs.statSync(file).size;
@@ -143,7 +154,6 @@ async function start() {
   async function sendMenu(from) {
     await sock.sendMessage(from, { text:
 `🔥 اهلا بيك في ${BOT_NAME} 🔥
-
 انا بنزل اي فيديو من غير علامة مائية
 
 📋 القايمة:
@@ -159,7 +169,6 @@ async function start() {
 حتى لو مختصر زي vm.tiktok.com` });
   }
 
-  // ===== استقبال الرسايل =====
   sock.ev.on('messages.upsert', async ({ messages }) => {
     try {
       const msg = messages[0];
@@ -171,22 +180,17 @@ async function start() {
       const clean = text.trim();
       if (!clean) return;
       const lower = clean.toLowerCase();
-
-      // منع السبام
       const now = Date.now();
       if (lastMsg[from] && now - lastMsg[from] < 1500) return;
       lastMsg[from] = now;
       if (banned.has(from)) return;
-
       stats.total++;
       stats.users.add(from);
 
-      // تنبيه الاونر
       if (from !== OWNER_NUMBER && !isGroup) {
         sock.sendMessage(OWNER_NUMBER, { text: `📩 رسالة جديدة\n👤 ${pushName}\n📱 +${from.replace('@s.whatsapp.net','')}\n💬 ${clean}` }).catch(() => {});
       }
 
-      // اوامر الاونر
       if (from === OWNER_NUMBER) {
         if (lower === 'احصائيات' || lower === 'stats') {
           await sock.sendMessage(from, { text: `📊 احصائيات:\n📩 رسايل: ${stats.total}\n🎬 فيديو: ${stats.videos}\n🎵 صوت: ${stats.audios}\n👥 مستخدمين: ${stats.users.size}` });
@@ -206,7 +210,6 @@ async function start() {
         }
       }
 
-      // لو لينك
       if (clean.includes('http')) {
         const m = clean.match(/https?:\/\/[^\s]+/);
         if (!m) return;
@@ -218,9 +221,8 @@ async function start() {
         return;
       }
 
-      // القايمة
       if (['hi','hello','سلام','start','menu','0','القايمة','القائمة','قايمة','/start'].includes(lower)) { await sendMenu(from); return; }
-      if (clean === '1') { await sock.sendMessage(from, { text: '📥 ابعت لينك الفيديو\nبيدعم: تيك توك - ريلز - شورتس - فيسبوك\nحتى لو اللينك مختصر' }); return; }
+      if (clean === '1') { await sock.sendMessage(from, { text: '📥 ابعت لينك الفيديو\nبيدعم: تيك توك - ريلز - شورتس - فيسبوك' }); return; }
       if (clean === '2') { await sock.sendMessage(from, { text: '🎵 ابعت: صوت + اللينك\nمثال:\nصوت https://vm.tiktok.com/xxx' }); return; }
       if (clean === '3') { await sock.sendMessage(from, { text: 'ℹ️ انسخ لينك اي فيديو وابعته هنا\nهيجيلك من غير علامة مائية\nاقصى حجم 60 ميجا، والفيديو لازم يكون عام' }); return; }
       if (clean === '4') { await sock.sendMessage(from, { text: '👥 ضيف رقم البوت للمجموعة +58 426-1452444\nاي حد يبعت لينك البوت هيرد بالفيديو' }); return; }
@@ -232,10 +234,7 @@ async function start() {
       if (clean === '6') { await sock.sendMessage(from, { text: `📊 احصائيات البوت:\n🎬 فيديو: ${stats.videos}\n🎵 صوت: ${stats.audios}\n👥 مستخدمين: ${stats.users.size}` }); return; }
       if (clean === '7') { await sock.sendMessage(from, { text: '🖼️ ابعت صورة واكتب عليها "ملصق" وانا احولها ستيكر' }); return; }
 
-      // ملصق
       if (lower.includes('ملصق') && msg.message.imageMessage) {
-        await sock.sendMessage(from, { text: '🖼️ جاري تحويل الصورة لملصق...' });
-        // تحويل بسيط: ابعت الصورة كستيكر
         try {
           const media = await sock.downloadMediaMessage(msg);
           await sock.sendMessage(from, { sticker: media });
@@ -262,7 +261,7 @@ start();
 with open("index.js", "w", encoding="utf-8") as f:
     f.write(NODE_CODE)
 
-print("🔥 بنجهز بوت عدي V3...")
+print("🔥 بنجهز بوت عدي النهائي...")
 subprocess.run(["npm", "install"], check=False)
 subprocess.run(["pip", "install", "-q", "yt-dlp"], check=False)
 print("✅ جاهز... استنى كود الربط في الـ Logs")
