@@ -1,277 +1,191 @@
-# =================================================
-# بوت عدي - الكود النهائي V5 - بيمسح السيشن لوحده
-# رقم البوت: +58 426-1452444
-# الاونر: عدي +20 1118093542
-# =================================================
-import os, subprocess, json, threading, shutil
+import os, threading, subprocess, uuid, requests, random
 from flask import Flask
+import telebot
+from telebot import types
 
-# ===== امسح السيشن القديم عشان يطلب كود جديد =====
-# خليها True دلوقتي عشان يطلع الكود
-# بعد ما تربط البوت، خليها False واعمل Deploy تاني
-DELETE_SESSION = True
+TOKEN = os.environ.get("BOT_TOKEN")
+GEMINI = os.environ.get("GEMINI_API_KEY")
+bot = telebot.TeleBot(TOKEN)
 
-if DELETE_SESSION:
-    shutil.rmtree('session', ignore_errors=True)
-    shutil.rmtree('index.js', ignore_errors=True)
-    print("🗑️ مسحت الـ session القديم - هيطلب كود جديد")
+OWNER_USERNAME = "adi_amr"
 
-# ===== 1. سيرفر وهمي عشان Render يشوف بورت مفتوح =====
 app = Flask(__name__)
 @app.route('/')
-def home():
-    return 'بوت عدي شغال 🔥'
-@app.route('/ping')
-def ping():
-    return 'ok'
+def home(): return "بوت عدي الروش شغال ✅"
+threading.Thread(target=lambda: app.run(host='0.0.0.0', port=int(os.environ.get("PORT", 10000)))).start()
 
-def run_web():
-    port = int(os.environ.get('PORT', 10000))
-    app.run(host='0.0.0.0', port=port)
+links = {}
+history = {}
+wait_for = {}
+users = set()
 
-threading.Thread(target=run_web, daemon=True).start()
-print("🌐 سيرفر الويب اشتغل عشان Render")
+def is_owner(m): return m.from_user.username == OWNER_USERNAME
 
-# ===== 2. package.json =====
-with open("package.json", "w", encoding="utf-8") as f:
-    json.dump({
-        "name": "odi-bot",
-        "version": "5.0.0",
-        "dependencies": {
-            "@whiskeysockets/baileys": "6.7.18",
-            "pino": "9.3.2",
-            "axios": "1.7.4"
-        }
-    }, f, indent=2)
+# ===== زرارير ثابتة تحت =====
+def main_kb(owner=False):
+    kb = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
+    kb.add(
+        types.KeyboardButton("💬 اسألني اي حاجة"),
+        types.KeyboardButton("💻 اعملي كود"),
+        types.KeyboardButton("🎨 ارسم صورة"),
+        types.KeyboardButton("🎬 نزل فيديو"),
+        types.KeyboardButton("🌍 ترجم"),
+        types.KeyboardButton("📝 لخص نص"),
+    )
+    if owner:
+        kb.add(types.KeyboardButton("👑 لوحة الاونر"))
+        kb.add(types.KeyboardButton("📢 اذاعة للكل"), types.KeyboardButton("📊 احصائيات"))
+    kb.add(types.KeyboardButton("🔄 القايمة"))
+    return kb
 
-NODE_CODE = r"""
-const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys');
-const { exec } = require('child_process');
-const fs = require('fs');
-const P = require('pino');
+def back_kb(owner=False):
+    kb = types.ReplyKeyboardMarkup(resize_keyboard=True)
+    kb.add(types.KeyboardButton("🔙 رجوع"), types.KeyboardButton("🔄 القايمة"))
+    return kb
 
-const MY_NUMBER = '584261452444';
-const OWNER_NUMBER = '201118093542@s.whatsapp.net';
-const BOT_NAME = 'بوت عدي';
-const MAX_SIZE = 60 * 1024 * 1024;
+# ===== ردود روشة للاونر =====
+OWNER_JOKES = [
+    "ياااا معلم عدي وصل 🔥👑",
+    "اهلا يا اونر يا جامد 😎",
+    "نورت يا عدي يا روش 💪",
+    "ياااه يا معلم، كنت فين كل ده؟ 😂",
+]
 
-let stats = { total: 0, videos: 0, audios: 0, users: new Set() };
-let lastMsg = {};
-let banned = new Set();
-let isPairing = false;
+def ask_ai(uid, text, owner=False):
+    if uid not in history: history[uid] = []
+    history[uid].append({"role": "user", "parts": [{"text": text}]})
+    history[uid] = history[uid][-12:]
+    
+    if owner:
+        system = """انت بوت عدي، صاحبك هو الاونر @adi_amr.
+        ده معلمك وصاحبك الانتيم.
+        كلمه بطريقة روشة جدا وبتضحك، بالعامية المصرية بتاعة الشارع.
+        قوله يا اونر، يا معلم، يا عدي، يا جامد، يا وحش.
+        هزارك تقيل ودمك خفيف، روش وبتتريق هزار.
+        مثال: لو قال ازيك قوله 'ازيك يا معلم، ايه يا وحش عامل ايه؟ كنت فين يا نجم؟'
+        لو طلب كود قوله 'عيوني يا معلم، خد الكود الروش ده' واكتبه كامل.
+        ردك مختصر ومضحك، مش رسمي خالص.
+        حط ايموجي كتير 🔥😂👑"""
+    else:
+        system = "انت بوت عدي، صاحبه هو @adi_amr وهو الاونر. كلم المستخدم باحترام، بالعامية المصرية، ردك مختصر ومفيد. لو طلب كود اكتبه كامل."
+    
+    try:
+        r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={GEMINI}",
+            headers={"Content-Type": "application/json"},
+            json={"system_instruction": {"parts": [{"text": system}]},
+                  "contents": history[uid]}, timeout=40)
+        ans = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+        history[uid].append({"role": "model", "parts": [{"text": ans}]})
+        return ans
+    except:
+        if owner: return "ايه يا معلم، جيميناي فصل 😂 جرب تاني يا وحش"
+        return "معلش جيميناي فصل، جرب تاني"
 
-async function start() {
-  const { state, saveCreds } = await useMultiFileAuthState('session');
-  const { version } = await fetchLatestBaileysVersion();
-  console.log('[INFO] نسخة واتساب:', version.join('.'));
+@bot.message_handler(commands=['start'])
+def start(m):
+    users.add(m.chat.id)
+    wait_for.pop(m.from_user.id, None)
+    if is_owner(m):
+        joke = random.choice(OWNER_JOKES)
+        bot.send_message(m.chat.id, f"{joke}\n\nنورت يا عدي @adi_amr 👑\nدوس على اي زرار تحت يا معلم 👇", reply_markup=main_kb(True))
+    else:
+        bot.send_message(m.chat.id, "أهلا بيك 🔥 انا بوت عدي @adi_amr\nدوس على اي زرار تحت 👇", reply_markup=main_kb(False))
 
-  const sock = makeWASocket({
-    version,
-    auth: state,
-    logger: P({ level: 'silent' }),
-    printQRInTerminal: false,
-    browser: ['Odi Bot', 'Chrome', '120.0.0'],
-    syncFullHistory: false,
-    markOnlineOnConnect: true,
-  });
+@bot.message_handler(func=lambda m: m.text in ["🔄 القايمة", "🔙 رجوع"])
+def back(m):
+    wait_for.pop(m.from_user.id, None)
+    if is_owner(m):
+        bot.send_message(m.chat.id, "اختار يا معلم 👇😎", reply_markup=main_kb(True))
+    else:
+        bot.send_message(m.chat.id, "اختار 👇", reply_markup=main_kb(False))
 
-  sock.ev.on('creds.update', saveCreds);
+@bot.message_handler(func=lambda m: m.text == "👑 لوحة الاونر")
+def owner_panel(m):
+    if not is_owner(m):
+        bot.send_message(m.chat.id, "ده للاونر بس 👑 @adi_amr"); return
+    bot.send_message(m.chat.id, "لوحة الاونر يا معلم 👑🔥\nعايز تعمل ايه يا وحش؟", reply_markup=main_kb(True))
 
-  async function requestCode() {
-    if (state.creds.registered) return;
-    if (isPairing) return;
-    isPairing = true;
-    await new Promise(r => setTimeout(r, 5000));
-    for (let i = 1; i <= 5; i++) {
-      try {
-        console.log(`[PAIRING] محاولة ${i}/5 لطلب الكود...`);
-        const code = await sock.requestPairingCode(MY_NUMBER);
-        console.log('==========================================');
-        console.log('🔥 الكود بتاعك هو: ' + code);
-        console.log('==========================================');
-        console.log('افتح واتساب +58 426-1452444');
-        console.log('الاعدادات > الاجهزة المرتبطة > ربط جهاز');
-        console.log('اختار ربط برقم الهاتف واكتب الكود');
-        console.log('==========================================');
-        isPairing = false;
-        return;
-      } catch (e) {
-        console.log(`[PAIRING] المحاولة ${i} فشلت:`, e.message);
-        if (i < 5) await new Promise(r => setTimeout(r, 10000));
-      }
-    }
-    console.log('[PAIRING] كل المحاولات فشلت. اعمل Restart وامسح session');
-    isPairing = false;
-  }
+@bot.message_handler(func=lambda m: m.text == "📊 احصائيات")
+def stats(m):
+    if not is_owner(m): return
+    bot.send_message(m.chat.id, f"📊 احصائيات يا معلم:\n👥 المستخدمين: {len(users)}\n👑 الاونر: @adi_amr يا جامد 😎", reply_markup=main_kb(True))
 
-  sock.ev.on('connection.update', (u) => {
-    const { connection, lastDisconnect } = u;
-    console.log('[CONNECTION] الحالة:', connection);
-    if (connection === 'connecting' && !state.creds.registered) requestCode();
-    if (connection === 'open') {
-      console.log('✅ البوت اشتغل - ' + BOT_NAME);
-      sock.sendMessage(OWNER_NUMBER, { text: '✅ البوت اشتغل يا عدي 🔥\nجاهز يستقبل لينكات' }).catch(() => {});
-    }
-    if (connection === 'close') {
-      const status = lastDisconnect?.error?.output?.statusCode;
-      console.log('[CONNECTION] اتقفل، كود:', status);
-      if (status === DisconnectReason.loggedOut) {
-        console.log('❌ اتعمل تسجيل خروج - امسح session واعمل Restart');
-      } else {
-        setTimeout(start, 5000);
-      }
-    }
-  });
+@bot.message_handler(func=lambda m: m.text == "📢 اذاعة للكل")
+def broadcast_btn(m):
+    if not is_owner(m): return
+    wait_for[m.from_user.id] = "broadcast"
+    bot.send_message(m.chat.id, "اكتب الرسالة اللي عايز تروش بيها على الكل يا معلم 📢😂", reply_markup=back_kb(True))
 
-  async function unshort(url) {
-    try {
-      const res = await fetch(url, { method: 'HEAD', redirect: 'follow', signal: AbortSignal.timeout(10000) });
-      if (res && res.url && res.url !== url) return res.url;
-    } catch {}
-    return url;
-  }
+@bot.message_handler(func=lambda m: m.text == "💬 اسألني اي حاجة")
+def ask_btn(m):
+    wait_for[m.from_user.id] = "ask"
+    msg = "اسأل يا معلم، انا سامعك 😎" if is_owner(m) else "ابعت سؤالك 💬"
+    bot.send_message(m.chat.id, msg, reply_markup=back_kb(is_owner(m)))
 
-  function download(url, from, isAudio) {
-    const ext = isAudio ? 'mp3' : 'mp4';
-    const file = `dl_${Date.now()}.${ext}`;
-    const safeUrl = url.replace(/"/g, '');
-    const cmd = isAudio
-      ? `yt-dlp -f "bestaudio/best" --extract-audio --audio-format mp3 --no-playlist -o "${file}" "${safeUrl}"`
-      : `yt-dlp -f "best[height<=720]/best" --merge-output-format mp4 --no-playlist -o "${file}" "${safeUrl}"`;
-    exec(cmd, { timeout: 120000 }, async (err) => {
-      if (err || !fs.existsSync(file)) {
-        await sock.sendMessage(from, { text: '❌ مقدرتش انزل ده.\nاتأكد ان اللينك صح والفيديو عام مش خاص' }).catch(() => {});
-        return;
-      }
-      const size = fs.statSync(file).size;
-      if (size > MAX_SIZE) {
-        await sock.sendMessage(from, { text: `❌ الملف كبير اوي (${(size/1024/1024).toFixed(1)} ميجا). واتساب بيقبل لحد 60 ميجا بس.` });
-        try { fs.unlinkSync(file); } catch {}
-        return;
-      }
-      if (isAudio) {
-        stats.audios++;
-        await sock.sendMessage(from, { audio: fs.readFileSync(file), mimetype: 'audio/mpeg', fileName: 'odi_audio.mp3' });
-      } else {
-        stats.videos++;
-        await sock.sendMessage(from, { video: fs.readFileSync(file), caption: '✅ تم التحميل بواسطة بوت عدي 🔥' });
-      }
-      try { fs.unlinkSync(file); } catch {}
-    });
-  }
+@bot.message_handler(func=lambda m: m.text == "💻 اعملي كود")
+def code_btn(m):
+    wait_for[m.from_user.id] = "code"
+    msg = "عايز كود ايه يا وحش؟ 💻🔥" if is_owner(m) else "عايز كود ايه؟ 💻"
+    bot.send_message(m.chat.id, msg, reply_markup=back_kb(is_owner(m)))
 
-  async function sendMenu(from) {
-    await sock.sendMessage(from, { text:
-`🔥 اهلا بيك في ${BOT_NAME} 🔥
-انا بنزل اي فيديو من غير علامة مائية
+@bot.message_handler(func=lambda m: m.text == "🎨 ارسم صورة")
+def draw_btn(m):
+    wait_for[m.from_user.id] = "draw"
+    msg = "عايز ارسملك ايه يا فنان؟ 🎨😂" if is_owner(m) else "عايز ارسملك ايه؟ 🎨"
+    bot.send_message(m.chat.id, msg, reply_markup=back_kb(is_owner(m)))
 
-📋 القايمة:
-1️⃣ تنزيل فيديو - ابعت 1
-2️⃣ تنزيل صوت MP3 - ابعت 2
-3️⃣ المساعدة - ابعت 3
-4️⃣ اضافة للمجموعة - ابعت 4
-5️⃣ كلم الاونر - ابعت 5
-6️⃣ احصائيات - ابعت 6
-7️⃣ انشاء ملصق - ابعت 7
+@bot.message_handler(func=lambda m: m.text == "🎬 نزل فيديو")
+def dl_btn(m):
+    wait_for[m.from_user.id] = "dl"
+    bot.send_message(m.chat.id, "ابعت لينك الفيديو 🎬\nتيك توك / انستا / يوتيوب", reply_markup=back_kb(is_owner(m)))
 
-💡 او ابعت اللينك على طول
-حتى لو مختصر زي vm.tiktok.com` });
-  }
+@bot.message_handler(func=lambda m: m.text == "🌍 ترجم")
+def trans_btn(m):
+    wait_for[m.from_user.id] = "translate"
+    bot.send_message(m.chat.id, "ابعت الكلام اللي عايز تترجمه 🌍", reply_markup=back_kb(is_owner(m)))
 
-  sock.ev.on('messages.upsert', async ({ messages }) => {
-    try {
-      const msg = messages[0];
-      if (!msg || !msg.message || msg.key.fromMe) return;
-      const from = msg.key.remoteJid;
-      const isGroup = from.endsWith('@g.us');
-      const pushName = msg.pushName || 'صديق';
-      const text = msg.message.conversation || msg.message.extendedTextMessage?.text || msg.message.imageMessage?.caption || msg.message.videoMessage?.caption || '';
-      const clean = text.trim();
-      if (!clean) return;
-      const lower = clean.toLowerCase();
-      const now = Date.now();
-      if (lastMsg[from] && now - lastMsg[from] < 1500) return;
-      lastMsg[from] = now;
-      if (banned.has(from)) return;
-      stats.total++;
-      stats.users.add(from);
+@bot.message_handler(func=lambda m: m.text == "📝 لخص نص")
+def sum_btn(m):
+    wait_for[m.from_user.id] = "summary"
+    bot.send_message(m.chat.id, "ابعت النص الطويل 📝", reply_markup=back_kb(is_owner(m)))
 
-      if (from !== OWNER_NUMBER && !isGroup) {
-        sock.sendMessage(OWNER_NUMBER, { text: `📩 رسالة جديدة\n👤 ${pushName}\n📱 +${from.replace('@s.whatsapp.net','')}\n💬 ${clean}` }).catch(() => {});
-      }
+@bot.message_handler(func=lambda m: m.text and "http" in m.text)
+def get_link(m):
+    uid = str(uuid.uuid4())[:8]
+    links[uid] = m.text.strip()
+    markup = types.InlineKeyboardMarkup(row_width=2)
+    markup.add(types.InlineKeyboardButton("🎬 فيديو", callback_data=f"video_{uid}"),
+               types.InlineKeyboardButton("🎵 صوت MP3", callback_data=f"audio_{uid}"))
+    bot.reply_to(m, "لقيت اللينك يا معلم، اختار 👇" if is_owner(m) else "لقيت اللينك، اختار 👇", reply_markup=markup)
 
-      if (from === OWNER_NUMBER) {
-        if (lower === 'احصائيات' || lower === 'stats') {
-          await sock.sendMessage(from, { text: `📊 احصائيات:\n📩 رسايل: ${stats.total}\n🎬 فيديو: ${stats.videos}\n🎵 صوت: ${stats.audios}\n👥 مستخدمين: ${stats.users.size}` });
-          return;
-        }
-        if (clean.startsWith('حظر ')) {
-          const num = clean.replace('حظر ', '').replace(/[^0-9]/g, '') + '@s.whatsapp.net';
-          banned.add(num);
-          await sock.sendMessage(from, { text: '✅ اتحظر' });
-          return;
-        }
-        if (clean.startsWith('فك حظر ')) {
-          const num = clean.replace('فك حظر ', '').replace(/[^0-9]/g, '') + '@s.whatsapp.net';
-          banned.delete(num);
-          await sock.sendMessage(from, { text: '✅ اتفك الحظر' });
-          return;
-        }
-      }
-
-      if (clean.includes('http')) {
-        const m = clean.match(/https?:\/\/[^\s]+/);
-        if (!m) return;
-        let realUrl = m[0].trim();
-        const isAudio = lower.includes('صوت') || lower.includes('mp3') || lower.includes('audio');
-        await sock.sendMessage(from, { text: isAudio ? '🎵 جاري تنزيل الصوت...' : '⏳ جاري تنزيل الفيديو... استنى ثواني 🔥' });
-        realUrl = await unshort(realUrl);
-        download(realUrl, from, isAudio);
-        return;
-      }
-
-      if (['hi','hello','سلام','start','menu','0','القايمة','القائمة','قايمة','/start'].includes(lower)) { await sendMenu(from); return; }
-      if (clean === '1') { await sock.sendMessage(from, { text: '📥 ابعت لينك الفيديو\nبيدعم: تيك توك - ريلز - شورتس - فيسبوك' }); return; }
-      if (clean === '2') { await sock.sendMessage(from, { text: '🎵 ابعت: صوت + اللينك\nمثال:\nصوت https://vm.tiktok.com/xxx' }); return; }
-      if (clean === '3') { await sock.sendMessage(from, { text: 'ℹ️ انسخ لينك اي فيديو وابعته هنا\nهيجيلك من غير علامة مائية\nاقصى حجم 60 ميجا، والفيديو لازم يكون عام' }); return; }
-      if (clean === '4') { await sock.sendMessage(from, { text: '👥 ضيف رقم البوت للمجموعة +58 426-1452444\nاي حد يبعت لينك البوت هيرد بالفيديو' }); return; }
-      if (clean === '5') {
-        await sock.sendMessage(from, { text: '👑 الاونر عدي: +20 1118093542' });
-        await sock.sendMessage(OWNER_NUMBER, { text: `👑 حد طلب يكلمك\n${pushName} - +${from.replace('@s.whatsapp.net','')}` }).catch(()=>{});
-        return;
-      }
-      if (clean === '6') { await sock.sendMessage(from, { text: `📊 احصائيات البوت:\n🎬 فيديو: ${stats.videos}\n🎵 صوت: ${stats.audios}\n👥 مستخدمين: ${stats.users.size}` }); return; }
-      if (clean === '7') { await sock.sendMessage(from, { text: '🖼️ ابعت صورة واكتب عليها "ملصق" وانا احولها ستيكر' }); return; }
-
-      if (lower.includes('ملصق') && msg.message.imageMessage) {
-        try {
-          const media = await sock.downloadMediaMessage(msg);
-          await sock.sendMessage(from, { sticker: media });
-        } catch { await sock.sendMessage(from, { text: '❌ مقدرتش اعمل الملصق' }); }
-        return;
-      }
-
-      if (['شكرا','شكراا','thanks','thank you','تسلم','تسلم ايدك'].includes(lower)) {
-        await sock.sendMessage(from, { text: 'العفو يا صاحبي ❤️\nابعت لينك تاني لو عايز تنزل حاجة تانية' });
-        return;
-      }
-
-      if (!isGroup) {
-        await sock.sendMessage(from, { text: 'مش فاهمك 😅\nابعت لينك فيديو، او ابعت 0 للقايمة' });
-      }
-    } catch (e) {
-      console.log('[ERROR] في الرسايل:', e.message);
-    }
-  });
-}
-start();
-"""
-
-with open("index.js", "w", encoding="utf-8") as f:
-    f.write(NODE_CODE)
-
-print("🔥 بنجهز بوت عدي النهائي...")
-subprocess.run(["npm", "install"], check=False)
-subprocess.run(["pip", "install", "-q", "yt-dlp"], check=False)
-print("✅ جاهز... استنى كود الربط في الـ Logs")
-subprocess.run(["node", "index.js"])
+@bot.message_handler(func=lambda m: True)
+def chat(m):
+    uid = m.from_user.id
+    users.add(m.chat.id)
+    owner = is_owner(m)
+    mode = wait_for.get(uid, "ask")
+    if mode == "broadcast":
+        if not owner: return
+        count = 0
+        for chat_id in list(users):
+            try: bot.send_message(chat_id, f"📢 رسالة من الاونر @adi_amr:\n\n{m.text}"); count += 1
+            except: pass
+        bot.send_message(m.chat.id, f"تم يا معلم 👑 روشت على {count} واحد 😂", reply_markup=main_kb(True))
+        wait_for.pop(uid, None); return
+    if mode == "draw":
+        prompt = m.text.strip()
+        bot.send_chat_action(m.chat.id, 'upload_photo')
+        url = f"https://image.pollinations.ai/prompt/{requests.utils.quote(prompt)}?width=1024&height=1024&seed={uuid.uuid4().hex[:6]}&nologo=true"
+        cap = f"خلصت يا معلم 🎨🔥\n{prompt}" if owner else f"خلصت 🎨\n{prompt}"
+        bot.send_photo(m.chat.id, url, caption=cap, reply_markup=main_kb(owner))
+        wait_for.pop(uid, None); return
+    if mode == "code": q = f"اعملي كود: {m.text}، اكتبه كامل واشرحه ببساطة بالعامية المصرية الروشة"
+    elif mode == "translate": q = f"ترجم النص ده للعربي والانجليزي: {m.text}"
+    elif mode == "summary": q = f"لخص النص ده ببساطة في نقاط: {m.text}"
+    elif mode == "dl":
+        bot.send_message(m.chat.id, "ده مش لينك يا معلم، ابعت لينك فيديو 😂" if owner else "ده مش لينك، ابعت لينك فيديو", reply_markup=main_kb(owner)); return
+    else: q = m.text
+    bot.send_chat_action(m.chat.id, 'typing')
+    ans = ask_ai(uid, q, owner=owner)
+    for i in range(0, len(ans), 4000):
+        bot.send_message(m.chat.id, ans[i:i+4000
