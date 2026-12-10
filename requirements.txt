@@ -3,3 +3,5 @@ yt-dlp
 requests
 qrcode
 Pillow
+Flask
+gunicorn
