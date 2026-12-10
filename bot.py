@@ -1,371 +1,545 @@
-import os, threading, subprocess, uuid, requests, random
-from flask import Flask
 import telebot
-from telebot import types
+from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
+import json, os, time, random, re, requests, base64, urllib.parse
+from datetime import date, datetime, timedelta
 
-TOKEN = os.environ.get("BOT_TOKEN")
-GEMINI = os.environ.get("GEMINI_API_KEY")
-bot = telebot.TeleBot(TOKEN)
+BOT_TOKEN = os.getenv("BOT_TOKEN")
+OWNER_ID = 8188263997
+OWNER_USERNAME = "@adi_amr"
+FORCE_CHANNEL = "@yuoe80"
+FORCE_LINK = "https://t.me/yuoe80"
 
-OWNER_USERNAME = "adi_amr"
+bot = telebot.TeleBot(BOT_TOKEN)
 
-app = Flask(__name__)
-@app.route('/')
-def home():
-    return "بوت عدي النهائي شغال"
-threading.Thread(target=lambda: app.run(host='0.0.0.0', port=int(os.environ.get("PORT", 10000)))).start()
+if os.path.exists("data.json"):
+    data = json.load(open("data.json"))
+else:
+    data = {"users": [], "blocked": [], "last_msg": {}, "map": {}, "online": True, "off_msg": "المعلم اوفلاين دلوقتي .. ارجع بعد شوية 👑", "points": {}, "refs": {}, "last_daily": {}, "last_spin": {}, "vip": [], "mode": {}, "xo": {}, "glitch_used": {}, "boom_count": {}, "last_words": {}, "clicks": {}, "jail": {}, "vault_logs": []}
 
-links = {}
-history = {}
-wait_for = {}
-users = {}
-blocked = set()
-talk_to = {}
+# لو ملف قديم
+if "jail" not in data: data["jail"] = {}
+if "vault_logs" not in data: data["vault_logs"] = {}
+if "off_msg" not in data: data["off_msg"] = "المعلم اوفلاين دلوقتي"
+if "online" not in data: data["online"] = True
 
-def is_owner(m):
-    return m.from_user.username == OWNER_USERNAME
+VAULT_PASSWORD = "123"
+JAIL_DAYS = 365  # سنة سجن
 
-def main_kb(owner=False):
-    kb = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
+def save(): json.dump(data, open("data.json","w"))
+def pts(uid): return data["points"].get(str(uid), 0)
+def add_pts(uid, n):
+    data["points"][str(uid)] = pts(uid) + n
+    save()
+def rank(uid):
+    p = pts(uid)
+    if p >= 1000: return "👑 أسطورة الأساطير"
+    if p >= 500: return "👑 أسطورة"
+    if p >= 200: return "💎 VIP"
+    if p >= 100: return "🔥 مميز"
+    if p >= 50: return "⭐ نشط"
+    return "👤 عضو"
+def is_sub(uid):
+    try:
+        s = bot.get_chat_member(FORCE_CHANNEL, uid).status
+        return s in ["member","administrator","creator"]
+    except: return False
+
+# ===== السجن =====
+def is_jailed(uid):
+    info = data["jail"].get(str(uid))
+    if not info: return False
+    # info = {"until": timestamp, "reason": "...", "start": timestamp}
+    if time.time() > info["until"]:
+        # خلصت السنة - افراج
+        del data["jail"][str(uid)]
+        save()
+        return False
+    return True
+
+def jail_remaining(uid):
+    info = data["jail"].get(str(uid))
+    if not info: return 0
+    left = info["until"] - time.time()
+    return max(0, int(left // 86400))  # بالايام
+
+def jail_user(uid, reason="فتح الخزينة"):
+    now = time.time()
+    data["jail"][str(uid)] = {
+        "until": now + (JAIL_DAYS * 86400),
+        "start": now,
+        "reason": reason,
+        "days": JAIL_DAYS
+    }
+    save()
+
+def off_text():
+    return f"""╔══════════════════╗
+   🔴  الـبـوت مـطـفـي  🔴
+╚══════════════════╝
+
+{data.get('off_msg','')}
+
+━━━━━━━━━━━━━━━━━━
+👑 الـمـعـلـم : عـدي عـمـرو
+📢 @yuoe80
+"""
+
+# ===== كيبوردات =====
+def force_kb():
+    kb = InlineKeyboardMarkup(row_width=1)
+    kb.add(InlineKeyboardButton("📢  ا شـتـرك فـي قـنـاة الـمـعـلـم  📢", url=FORCE_LINK),
+           InlineKeyboardButton("✅  ا نـا ا شـتـركـت - تـحـقـق  ✅", callback_data="check_sub"))
+    return kb
+
+def user_kb(uid):
+    kb = InlineKeyboardMarkup(row_width=2)
     kb.add(
-        types.KeyboardButton("💬 اسألني اي حاجة"),
-        types.KeyboardButton("💻 اعملي كود"),
-        types.KeyboardButton("🎨 ارسم صورة"),
-        types.KeyboardButton("🎬 نزل فيديو"),
-        types.KeyboardButton("🌍 ترجم"),
-        types.KeyboardButton("📝 لخص نص"),
-        types.KeyboardButton("😂 نكتة روشة"),
-        types.KeyboardButton("🎲 العب معايا"),
-        types.KeyboardButton("🧠 سؤال ذكاء"),
+        InlineKeyboardButton("💬  كـلـم الـمـعـلـم  💬", callback_data="how_send"),
+        InlineKeyboardButton("📥  تـنـزيـل فـيـديـو  📥", callback_data="download_menu"),
+        InlineKeyboardButton("🎵  تـنـزيـل ا غـنـيـة  🎵", callback_data="music_menu"),
+        InlineKeyboardButton("🔐  فـك تـشـفـيـر  🔐", callback_data="decode_menu"),
+        InlineKeyboardButton("🔗  ا خـتـصـار رابـط  🔗", callback_data="short_menu"),
+        InlineKeyboardButton("✨  زخـرفـة  ✨", callback_data="deco_menu"),
+        InlineKeyboardButton("🤖  ا سـأل الـذكـاء  🤖", callback_data="ai_menu"),
+        InlineKeyboardButton("🐛  طـفـرات سـريـة  🐛", callback_data="glitch_menu"),
+        InlineKeyboardButton("🎁  دعـوتـي  🎁", callback_data="invite"),
+        InlineKeyboardButton("💎  نـقـاطـي  💎", callback_data="my_points"),
+        InlineKeyboardButton("🎁  هـديـة الـيـوم  🎁", callback_data="daily"),
+        InlineKeyboardButton("🎰  عـجـلـة الـحـظ  🎰", callback_data="spin"),
+        InlineKeyboardButton("🛒  الـمـتـجـر  🛒", callback_data="shop"),
+        InlineKeyboardButton("🏆  لـوحـة الـشـرف  🏆", callback_data="top"),
+        # ===== الخزينة والسجن =====
+        InlineKeyboardButton("🏦  خـزيـنـة الـنـقـاط  🏦", callback_data="vault_menu"),
+        InlineKeyboardButton("⛓️  سـنـة سـجـن - الـمـحـبـوسـيـن  ⛓️", callback_data="prison_list"),
+        InlineKeyboardButton("👑  الـمـعـلـم  👑", callback_data="owner"),
+        InlineKeyboardButton("📢  الـقـنـاة  📢", url=FORCE_LINK),
     )
-    if owner:
-        kb.add(types.KeyboardButton("👑 لوحة الاونر"))
-        kb.add(types.KeyboardButton("📢 اذاعة للكل"), types.KeyboardButton("📊 احصائيات"))
-        kb.add(types.KeyboardButton("💬 كلم الناس"), types.KeyboardButton("🚫 بلوك"))
-    kb.add(types.KeyboardButton("🔄 القايمة"))
     return kb
 
-def back_kb(owner=False):
-    kb = types.ReplyKeyboardMarkup(resize_keyboard=True)
-    kb.add(types.KeyboardButton("🔙 رجوع"), types.KeyboardButton("🔄 القايمة"))
+def prison_kb(uid):
+    # قايمة السجن - اللي بتظهر للمحبوس
+    kb = InlineKeyboardMarkup(row_width=1)
+    left = jail_remaining(uid)
+    kb.add(
+        InlineKeyboardButton(f"⛓️  فـاضـلـك {left} يـوم فـي الـسـجـن  ⛓️", callback_data="prison_status"),
+        InlineKeyboardButton("📜  لـيـه ا تـحـبـسـت ؟  📜", callback_data="prison_reason"),
+        InlineKeyboardButton("🙏  ا طـلـب عـفـو مـن الـمـعـلـم  🙏", callback_data="prison_appeal"),
+        InlineKeyboardButton("🏦  الـخـزيـنـة - مـمـنـوعـة  🚫", callback_data="vault_menu"),
+        InlineKeyboardButton("⛓️  الـمـحـبـوسـيـن  ⛓️", callback_data="prison_list"),
+        InlineKeyboardButton("👑  الـمـعـلـم  👑", callback_data="owner"),
+    )
     return kb
 
-JOKES = [
-    "مرة واحد روش دخل على البوت قاله ازيك، البوت قاله ازيك يا معلم",
-    "ليه عدي جامد؟ عشان هو الاونر",
-    "مرة واحد بيقول لصاحبه انت غبي، قاله لا انا بستخدم بوت عدي",
-    "ايه الفرق بين عدي والباقي؟ عدي هو المعلم والباقي تلاميذ",
-    "واحد سأل البوت انت ذكي؟ قاله لا انا عدي اللي ذكي",
-]
+def vault_kb():
+    kb = InlineKeyboardMarkup(row_width=1)
+    kb.add(
+        InlineKeyboardButton("🔓  ا فـتـح الـخـزيـنـة  🔓", callback_data="vault_open"),
+        InlineKeyboardButton("👀  شـوف الـخـزيـنـة مـن بـره  👀", callback_data="vault_peek"),
+        InlineKeyboardButton("🔙  رجـوع  🔙", callback_data="back_home"),
+    )
+    return kb
 
-QUESTIONS = [
-    ("ايه اللي ليه عين واحدة ومش بيشوف؟", "الابرة"),
-    ("ايه اللي بيطلع فوق ومش بينزل؟", "عمرك"),
-    ("ايه اللي كل ما تاخد منه يكبر؟", "الحفرة"),
-    ("ليه عدي احسن واحد؟", "عشان هو الاونر"),
-]
+def vault_open_kb():
+    # جوه الخزينة - للمعلم بس
+    kb = InlineKeyboardMarkup(row_width=2)
+    kb.add(
+        InlineKeyboardButton("💰  ا جـمـالـي الـنـقـاط  💰", callback_data="vault_total"),
+        InlineKeyboardButton("👥  نـقـاط كـل الـنـاس  👥", callback_data="vault_all"),
+        InlineKeyboardButton("🏆  ا غـنـى 5  🏆", callback_data="vault_top5"),
+        InlineKeyboardButton("⛓️  ا حـبـس الـلـي فـتـحـهـا  ⛓️", callback_data="vault_jail_last"),
+        InlineKeyboardButton("🔙  ا قـفـل الـخـزيـنـة  🔒", callback_data="back_home"),
+    )
+    return kb
 
-OWNER_JOKES = [
-    "ياااا معلم عدي وصل",
-    "اهلا يا اونر يا جامد",
-    "نورت يا عدي يا روش",
-    "ياااه يا معلم، كنت فين كل ده؟",
-]
-
-def ask_ai(uid, text, owner=False):
-    if uid not in history:
-        history[uid] = []
-    history[uid].append({"role": "user", "parts": [{"text": text}]})
-    history[uid] = history[uid][-12:]
-    if owner:
-        system = "انت بوت عدي، صاحبك هو الاونر adi_amr. ده معلمك وصاحبك الانتيم. كلمه بطريقة روشة جدا وبتضحك، بالعامية المصرية بتاعة الشارع. قوله يا اونر، يا معلم، يا عدي، يا جامد، يا وحش. هزارك تقيل ودمك خفيف، ردك مختصر ومضحك، مش رسمي خالص."
+def admin_kb():
+    kb = InlineKeyboardMarkup(row_width=2)
+    if data["online"]:
+        kb.add(InlineKeyboardButton("🔴  طـفـي الـبـوت  🔴", callback_data="turn_off"))
     else:
-        system = "انت بوت عدي، صاحبه هو adi_amr وهو الاونر. كلم المستخدم باحترام، بالعامية المصرية، ردك مختصر ومفيد. لو طلب كود اكتبه كامل."
-    try:
-        url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=" + str(GEMINI)
-        r = requests.post(url, headers={"Content-Type": "application/json"}, json={"system_instruction": {"parts": [{"text": system}]}, "contents": history[uid]}, timeout=40)
-        ans = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-        history[uid].append({"role": "model", "parts": [{"text": ans}]})
-        return ans
-    except:
-        if owner:
-            return "ايه يا معلم، جيميناي فصل جرب تاني يا وحش"
-        return "معلش جيميناي فصل، جرب تاني"
+        kb.add(InlineKeyboardButton("🟢  شـغـل الـبـوت  🟢", callback_data="turn_on"))
+    kb.add(
+        InlineKeyboardButton("📝  غـيـر رسـالـة الـطـفـي  📝", callback_data="change_off_msg"),
+        InlineKeyboardButton("👀  شـوف رسـالـة الـطـفـي  👀", callback_data="show_off_msg"),
+        InlineKeyboardButton("🏦  ا فـتـح الـخـزيـنـة  🏦", callback_data="vault_menu_admin"),
+        InlineKeyboardButton("⛓️  سـنـة سـجـن - فـك حـبـس  ⛓️", callback_data="prison_list"),
+        InlineKeyboardButton("📊  ا حـصـائـيـات  📊", callback_data="stats"),
+        InlineKeyboardButton("🏆  لـوحـة الـشـرف  🏆", callback_data="top"),
+        InlineKeyboardButton("🚫  الـمـحـظـوريـن  🚫", callback_data="blocked_list"),
+        InlineKeyboardButton("📢  ا ذ ا عـة  📢", callback_data="broadcast_btn"),
+        InlineKeyboardButton("🎁  هـديـة لـلـكـل  🎁", callback_data="gift_all"),
+        InlineKeyboardButton("🐛  طـفـرة لـلـكـل +100  🐛", callback_data="glitch_all"),
+    )
+    return kb
 
-@bot.message_handler(commands=['start'])
-def start(m):
-    users[m.chat.id] = m.from_user.username or str(m.chat.id)
-    wait_for.pop(m.from_user.id, None)
-    if m.from_user.id in blocked:
-        bot.send_message(m.chat.id, "انت متبلك يا صاحبي")
-        return
-    if is_owner(m):
-        joke = random.choice(OWNER_JOKES)
-        bot.send_message(m.chat.id, joke + "\n\nنورت يا عدي @adi_amr\nدوس على اي زرار تحت يا معلم", reply_markup=main_kb(True))
-    else:
-        bot.send_message(m.chat.id, "أهلا بيك انا بوت عدي @adi_amr\nدوس على اي زرار تحت", reply_markup=main_kb(False))
+WELCOME = """╔══════════════════╗
+   👑  مـمـلـكـة الـمـعـلـم  👑
+╚══════════════════╝
 
-@bot.message_handler(func=lambda m: m.text in ["🔄 القايمة", "🔙 رجوع"])
-def back(m):
-    wait_for.pop(m.from_user.id, None)
-    talk_to.pop(m.from_user.id, None)
-    if is_owner(m):
-        bot.send_message(m.chat.id, "اختار يا معلم", reply_markup=main_kb(True))
-    else:
-        bot.send_message(m.chat.id, "اختار", reply_markup=main_kb(False))
+🔥  الـمـعـلـم : عـدي عـمـرو
+💎  الـيـوزر : @adi_amr
+📢  الـقـنـاة : @yuoe80
 
-@bot.message_handler(func=lambda m: m.text == "👑 لوحة الاونر")
-def owner_panel(m):
-    if not is_owner(m):
-        bot.send_message(m.chat.id, "ده للاونر بس @adi_amr")
-        return
-    bot.send_message(m.chat.id, "لوحة الاونر يا معلم\nعايز تعمل ايه يا وحش؟", reply_markup=main_kb(True))
+━━━━━━━━━━━━━━━━━━
+💬  كـلـم الـمـعـلـم مـبـاشـر
+📥  نـزل اي فـيـديـو - حـتـى الـمـشـفـر
+🏦  خـزيـنـة الـنـقـاط - ا وعـى تـفـتـحـهـا !
+⛓️  الـلـي يـفـتـحـهـا غـيـر الـمـعـلـم سـنـة سـجـن
+🐛  فـي طـفـرات سـريـة بـتـزود نـقـاطـك !
+"""
 
-@bot.message_handler(func=lambda m: m.text == "📊 احصائيات")
-def stats(m):
-    if not is_owner(m):
-        return
-    txt = "احصائيات يا معلم:\n"
-    txt += "المستخدمين: " + str(len(users)) + "\n"
-    txt += "الاونر: @adi_amr يا جامد\n"
-    txt += "المتبلكين: " + str(len(blocked))
-    bot.send_message(m.chat.id, txt, reply_markup=main_kb(True))
+PRISON_WELCOME = """╔══════════════════╗
+   ⛓️  سـجـن الـمـعـلـم  ⛓️
+╚══════════════════╝
 
-@bot.message_handler(func=lambda m: m.text == "📢 اذاعة للكل")
-def broadcast_btn(m):
-    if not is_owner(m):
-        return
-    wait_for[m.from_user.id] = "broadcast"
-    bot.send_message(m.chat.id, "اكتب الرسالة اللي عايز تروش بيها على الكل يا معلم", reply_markup=back_kb(True))
+😂  ا نـت مـحـبـوس سـنـة !
 
-@bot.message_handler(func=lambda m: m.text == "💬 كلم الناس")
-def talk_list(m):
-    if not is_owner(m):
-        return
-    if len(users) <= 1:
-        bot.send_message(m.chat.id, "لسه مفيش حد كلم البوت غيرك يا معلم", reply_markup=main_kb(True))
-        return
-    txt = "اختار مين عايز تكلمه يا معلم:\n\n"
-    for cid, uname in users.items():
-        if uname == OWNER_USERNAME:
-            continue
-        txt += "@" + str(uname) + " | ID: " + str(cid) + "\n"
-    txt += "\nابعت ID الشخص اللي عايز تكلمه"
-    wait_for[m.from_user.id] = "talk_select"
-    bot.send_message(m.chat.id, txt, reply_markup=back_kb(True))
+━━━━━━━━━━━━━━━━━━
+⛓️  مـمـنـوع تـنـزل فـيـديـو
+⛓️  مـمـنـوع تـا خـد نـقـاط
+⛓️  مـمـنـوع تـكـلـم الـمـعـلـم
+⛓️  قـايـمـتـك كـلـهـا ا تـغـيـرت
 
-@bot.message_handler(func=lambda m: m.text == "🚫 بلوك")
-def block_btn(m):
-    if not is_owner(m):
-        return
-    txt = "ابعت ID الشخص اللي عايز تبلكه\n\n"
-    for cid, uname in users.items():
-        if uname == OWNER_USERNAME:
-            continue
-        txt += "@" + str(uname) + " | ID: " + str(cid) + "\n"
-    wait_for[m.from_user.id] = "block_select"
-    bot.send_message(m.chat.id, txt, reply_markup=back_kb(True))
+🙏  ا طـلـب عـفـو مـن الـمـعـلـم
+👑  هـو الـوحـيـد الـلـي يـفـك حـبـسـك
+"""
 
-@bot.message_handler(func=lambda m: m.text == "💬 اسألني اي حاجة")
-def ask_btn(m):
-    wait_for[m.from_user.id] = "ask"
-    if is_owner(m):
-        bot.send_message(m.chat.id, "اسأل يا معلم، انا سامعك", reply_markup=back_kb(True))
-    else:
-        bot.send_message(m.chat.id, "ابعت سؤالك", reply_markup=back_kb(False))
-
-@bot.message_handler(func=lambda m: m.text == "💻 اعملي كود")
-def code_btn(m):
-    wait_for[m.from_user.id] = "code"
-    if is_owner(m):
-        bot.send_message(m.chat.id, "عايز كود ايه يا وحش؟", reply_markup=back_kb(True))
-    else:
-        bot.send_message(m.chat.id, "عايز كود ايه؟", reply_markup=back_kb(False))
-
-@bot.message_handler(func=lambda m: m.text == "🎨 ارسم صورة")
-def draw_btn(m):
-    wait_for[m.from_user.id] = "draw"
-    if is_owner(m):
-        bot.send_message(m.chat.id, "عايز ارسملك ايه يا فنان؟", reply_markup=back_kb(True))
-    else:
-        bot.send_message(m.chat.id, "عايز ارسملك ايه؟", reply_markup=back_kb(False))
-
-@bot.message_handler(func=lambda m: m.text == "🎬 نزل فيديو")
-def dl_btn(m):
-    wait_for[m.from_user.id] = "dl"
-    bot.send_message(m.chat.id, "ابعت لينك الفيديو\nتيك توك / انستا / يوتيوب", reply_markup=back_kb(is_owner(m)))
-
-@bot.message_handler(func=lambda m: m.text == "🌍 ترجم")
-def trans_btn(m):
-    wait_for[m.from_user.id] = "translate"
-    bot.send_message(m.chat.id, "ابعت الكلام اللي عايز تترجمه", reply_markup=back_kb(is_owner(m)))
-
-@bot.message_handler(func=lambda m: m.text == "📝 لخص نص")
-def sum_btn(m):
-    wait_for[m.from_user.id] = "summary"
-    bot.send_message(m.chat.id, "ابعت النص الطويل", reply_markup=back_kb(is_owner(m)))
-
-@bot.message_handler(func=lambda m: m.text == "😂 نكتة روشة")
-def joke_btn(m):
-    bot.send_message(m.chat.id, random.choice(JOKES), reply_markup=main_kb(is_owner(m)))
-
-@bot.message_handler(func=lambda m: m.text == "🎲 العب معايا")
-def game_btn(m):
-    n = random.randint(1, 6)
-    if n == 6:
-        if is_owner(m):
-            bot.send_message(m.chat.id, "طلعلك 6 يا معلم، انت محظوظ", reply_markup=main_kb(True))
-        else:
-            bot.send_message(m.chat.id, "طلعلك 6، محظوظ", reply_markup=main_kb(False))
-    else:
-        if is_owner(m):
-            bot.send_message(m.chat.id, "طلعلك " + str(n) + " يا معلم، حاول تاني", reply_markup=main_kb(True))
-        else:
-            bot.send_message(m.chat.id, "طلعلك " + str(n), reply_markup=main_kb(False))
-
-@bot.message_handler(func=lambda m: m.text == "🧠 سؤال ذكاء")
-def quiz_btn(m):
-    q, a = random.choice(QUESTIONS)
-    wait_for[m.from_user.id] = "quiz_" + a
-    bot.send_message(m.chat.id, "يلا يا معلم:\n\n" + q, reply_markup=back_kb(is_owner(m)))
-
-@bot.message_handler(func=lambda m: m.text and "http" in m.text)
-def get_link(m):
-    uid = str(uuid.uuid4())[:8]
-    links[uid] = m.text.strip()
-    markup = types.InlineKeyboardMarkup(row_width=2)
-    markup.add(types.InlineKeyboardButton("فيديو", callback_data="video_" + uid), types.InlineKeyboardButton("صوت MP3", callback_data="audio_" + uid))
-    bot.reply_to(m, "لقيت اللينك يا معلم، اختار", reply_markup=markup)
-
-@bot.message_handler(func=lambda m: True)
-def chat(m):
+@bot.message_handler(commands=['start','panel'])
+def cmds(m):
     uid = m.from_user.id
-    users[m.chat.id] = m.from_user.username or str(m.chat.id)
-    if uid in blocked:
-        bot.send_message(m.chat.id, "انت متبلك يا صاحبي")
-        return
-    owner = is_owner(m)
-    mode = wait_for.get(uid, "ask")
+    txt = m.text or ""
+    if txt.startswith("/start"):
+        args = txt.split()
+        if len(args)>1 and args[1].isdigit() and int(args[1])!=uid and str(uid) not in data.get("refs",{}):
+            data["refs"][str(uid)]=args[1]
+            data["points"][args[1]] = data["points"].get(args[1],0)+10
+            try: bot.send_message(int(args[1]), f"🎉 **واحد دخل من دعوتك ! +10 نقاط**")
+            except: pass
+        if uid not in data["users"]: data["users"].append(uid); save()
+        if uid in data["blocked"]: bot.send_message(m.chat.id,"🚫 **انـت مـحـظـور**"); return
 
-    if mode == "talk_select":
-        try:
-            target = int(m.text.strip())
-            talk_to[uid] = target
-            wait_for[uid] = "talk_send"
-            bot.send_message(m.chat.id, "تمام يا معلم، اكتب الرسالة اللي عايز تبعتها", reply_markup=back_kb(True))
-        except:
-            bot.send_message(m.chat.id, "ابعت ID صح يا معلم", reply_markup=back_kb(True))
-        return
-
-    if mode == "talk_send":
-        target = talk_to.get(uid)
-        if target:
-            try:
-                bot.send_message(target, "رسالة من الاونر @adi_amr:\n\n" + m.text)
-                bot.send_message(m.chat.id, "تم يا معلم، وصلتله", reply_markup=main_kb(True))
-            except:
-                bot.send_message(m.chat.id, "مش عارف اوصله يا معلم", reply_markup=main_kb(True))
-        wait_for.pop(uid, None)
-        talk_to.pop(uid, None)
-        return
-
-    if mode == "block_select":
-        try:
-            target = int(m.text.strip())
-            blocked.add(target)
-            bot.send_message(m.chat.id, "تم يا معلم، بلكته", reply_markup=main_kb(True))
-        except:
-            bot.send_message(m.chat.id, "ابعت ID صح يا معلم", reply_markup=back_kb(True))
-        wait_for.pop(uid, None)
-        return
-
-    if mode == "broadcast":
-        if not owner:
+        # ===== لو محبوس - قايمة السجن =====
+        if is_jailed(uid) and uid != OWNER_ID:
+            left = jail_remaining(uid)
+            bot.send_message(m.chat.id, PRISON_WELCOME + f"\n\n⛓️ **فـاضـلـك : {left} يـوم**\n📜 **السبب : {data['jail'][str(uid)]['reason']}**", reply_markup=prison_kb(uid))
             return
-        count = 0
-        for chat_id in list(users.keys()):
+
+        if uid == OWNER_ID:
+            bot.send_message(m.chat.id, f"👑 **ا هـلا يـا مـعـلـم**\n\n📶 {'🟢 شغال' if data['online'] else '🔴 مطفي'}\n🏦 الخزينة : {sum(data['points'].values())} نقطة\n⛓️ المحبوسين : {len(data['jail'])}\n👥 الناس : {len(data['users'])}", reply_markup=admin_kb(), parse_mode="Markdown"); return
+        if not data["online"]:
+            bot.send_message(m.chat.id, off_text()); return
+        if not is_sub(uid):
+            bot.send_message(m.chat.id, "⚠️ **ا شـتـرك فـي قـنـاة الـمـعـلـم ا لا ول**\n📢 @yuoe80", reply_markup=force_kb(), parse_mode="Markdown"); return
+        bot.send_message(m.chat.id, WELCOME, reply_markup=user_kb(uid), parse_mode="Markdown")
+        return
+
+@bot.callback_query_handler(func=lambda c: True)
+def cb(c):
+    uid=c.from_user.id; d=c.data
+
+    # ===== لو محبوس - امنع كل حاجة =====
+    if is_jailed(uid) and uid != OWNER_ID:
+        # اسمحله بس بازرار السجن
+        if d in ["prison_status","prison_reason","prison_appeal","prison_list","vault_menu","owner"]:
+            pass
+        else:
+            left = jail_remaining(uid)
+            bot.answer_callback_query(c.id, f"⛓️ انت محبوس ! فاضلك {left} يوم", show_alert=True)
+            bot.send_message(c.message.chat.id, f"⛓️ **ا نـت مـحـبـوس سـنـة سـجـن !**\n\n📜 **السبب : {data['jail'][str(uid)]['reason']}**\n⏳ **فاضلك : {left} يوم**\n\n🙏 **دوس على ( اطلب عفو من المعلم )**", reply_markup=prison_kb(uid))
+            return
+
+    if not data["online"] and uid != OWNER_ID:
+        bot.answer_callback_query(c.id, "🔴 البوت مطفي", show_alert=True)
+        bot.send_message(c.message.chat.id, off_text()); return
+
+    # ===== الخزينة =====
+    if d == "vault_menu":
+        bot.send_message(c.message.chat.id, f"""╔══════════════════╗
+   🏦  خـزيـنـة الـنـقـاط  🏦
+╚══════════════════╝
+
+💰 **جـوهـا نـقـاط كـل الـنـاس**
+👥 **الناس : {len(data['users'])}**
+💎 **اجمالي النقاط : {sum(data['points'].values())}**
+
+━━━━━━━━━━━━━━━━━━
+🔐 **الخزينة مقفولة بقفل**
+✍️ **عشان تفتحها .. دوس ( افتح الخزينة ) واكتب كلمة السر**
+
+⚠️ **تحذير من المعلم :**
+**اللي يفتحها غير المعلم .. سنة سجن ⛓️**
+""", reply_markup=vault_kb()); return
+
+    if d == "vault_peek":
+        bot.send_message(c.message.chat.id, f"👀 **بـتـبـص مـن بـره ؟**\n\n🏦 **الخزينة شكلها مليانة**\n💰 **اجمالي : {sum(data['points'].values())} نقطة**\n\n😂 **عايز تفتحها ؟ دوس افتح الخزينة**\n⚠️ **بس افتكر .. سنة سجن لو مش انت المعلم**", reply_markup=vault_kb()); return
+
+    if d == "vault_open":
+        # لو المعلم - افتح على طول
+        if uid == OWNER_ID:
+            bot.send_message(c.message.chat.id, f"👑 **ا هـلا يـا مـعـلـم .. الخزينة اتفتحت ليك**\n\n💰 **اجمالي : {sum(data['points'].values())} نقطة**\n👥 **الناس : {len(data['users'])}**", reply_markup=vault_open_kb())
+            return
+        # لو حد عادي - اطلب كلمة السر
+        data["mode"][str(uid)] = "vault_password"; save()
+        bot.send_message(c.message.chat.id, """🏦 **الـخـزيـنـة مـقـفـولـة**
+
+🔐 **ا كـتـب كـلـمـة الـسـر**
+
+💡 **تلميح : كلمة السر 123**
+
+⚠️ **لو كتبتها وانت مش المعلم .. هتتحبس سنة سجن ⛓️**
+"""); return
+
+    if d == "vault_menu_admin" and uid == OWNER_ID:
+        bot.send_message(c.message.chat.id, f"🏦 **خـزيـنـة الـمـعـلـم**\n\n💰 اجمالي : {sum(data['points'].values())}\n👥 الناس : {len(data['users'])}\n⛓️ المحبوسين : {len(data['jail'])}", reply_markup=vault_open_kb()); return
+
+    if d == "vault_total" and uid == OWNER_ID:
+        bot.send_message(c.message.chat.id, f"💰 **ا جـمـالـي الـنـقـاط : {sum(data['points'].values())}**\n👥 الناس : {len(data['users'])}\n📊 متوسط : {sum(data['points'].values())//max(1,len(data['users']))}", reply_markup=vault_open_kb()); return
+
+    if d == "vault_all" and uid == OWNER_ID:
+        s = sorted(data["points"].items(), key=lambda x: x[1], reverse=True)
+        txt = "🏦 **نـقـاط كـل الـنـاس**\n\n"
+        for u,p in s[:30]:
+            try: name = bot.get_chat(int(u)).first_name
+            except: name = u
+            jailed = " ⛓️ محبوس" if str(u) in data["jail"] else ""
+            txt += f"• {name} - **{p}**{jailed}\n"
+        bot.send_message(c.message.chat.id, txt, parse_mode="Markdown", reply_markup=vault_open_kb()); return
+
+    if d == "vault_top5" and uid == OWNER_ID:
+        s = sorted(data["points"].items(), key=lambda x: x[1], reverse=True)[:5]
+        txt = "🏆 **ا غـنـى 5 فـي الـخـزيـنـة**\n\n"
+        for i,(u,p) in enumerate(s):
+            try: name = bot.get_chat(int(u)).first_name
+            except: name = u
+            txt += f"{i+1} - {name} - **{p}**\n"
+        bot.send_message(c.message.chat.id, txt, parse_mode="Markdown", reply_markup=vault_open_kb()); return
+
+    # ===== السجن - القايمة =====
+    if d == "prison_list":
+        if not data["jail"]:
+            bot.send_message(c.message.chat.id, "✅ **السجن فاضي .. مفيش حد محبوس**\n\n😂 **الخزينة لسه محدش فتحها**")
+            return
+        txt = "╔══════════════════╗\n   ⛓️  سـجـن الـمـعـلـم - سـنـة سـجـن  ⛓️\n╚══════════════════╝\n\n"
+        for u, info in data["jail"].items():
+            try: name = bot.get_chat(int(u)).first_name
+            except: name = u
+            left = jail_remaining(int(u))
+            txt += f"⛓️ **{name}**\n   🆔 `{u}`\n   📜 {info['reason']}\n   ⏳ فاضله {left} يوم\n\n"
+        # لو المعلم - زرار فك حبس
+        if uid == OWNER_ID:
+            kb = InlineKeyboardMarkup(row_width=1)
+            for u in list(data["jail"].keys()):
+                try: name = bot.get_chat(int(u)).first_name
+                except: name = u
+                kb.add(InlineKeyboardButton(f"🔓 فك حبس {name}", callback_data=f"unjail_{u}"))
+            kb.add(InlineKeyboardButton("🔙 رجوع", callback_data="back_home"))
+            bot.send_message(c.message.chat.id, txt, reply_markup=kb, parse_mode="Markdown")
+        else:
+            bot.send_message(c.message.chat.id, txt, parse_mode="Markdown")
+        return
+
+    if d == "prison_status":
+        if is_jailed(uid):
+            left = jail_remaining(uid)
+            bot.send_message(c.message.chat.id, f"⛓️ **ا نـت مـحـبـوس**\n\n📜 السبب : {data['jail'][str(uid)]['reason']}\n⏳ فاضلك : {left} يوم\n📅 هتخرج بعد سنة\n\n🙏 اطلب عفو من المعلم", reply_markup=prison_kb(uid))
+        else:
+            bot.send_message(c.message.chat.id, "✅ انت مش محبوس", reply_markup=user_kb(uid))
+        return
+    if d == "prison_reason":
+        if is_jailed(uid):
+            bot.send_message(c.message.chat.id, f"📜 **ا تـحـبـسـت لـيـه ؟**\n\n{data['jail'][str(uid)]['reason']}\n\n😂 **عشان فتحت الخزينة وانت مش المعلم**\n\nالخزينة دي بتاعة المعلم بس 👑", reply_markup=prison_kb(uid))
+        return
+    if d == "prison_appeal":
+        # ابعت للمعلم طلب عفو
+        name = c.from_user.first_name
+        bot.send_message(OWNER_ID, f"🙏 **طـلـب عـفـو**\n\n👤 {name}\n🆔 `{uid}`\n📜 {data['jail'].get(str(uid),{}).get('reason','')}\n\n⛓️ **عايز تفك حبسه ؟ دوس على ( سنة سجن ) وشوف قايمة المحبوسين**")
+        bot.send_message(c.message.chat.id, "🙏 **بـعـت طـلـب عـفـو لـلـمـعـلـم**\n\n⏳ **استنى .. هو اللي يقرر**\n👑 **لو وافق هيفك حبسك**", reply_markup=prison_kb(uid))
+        return
+    if d.startswith("unjail_") and uid == OWNER_ID:
+        target = d.split("_")[1]
+        if target in data["jail"]:
+            del data["jail"][target]; save()
             try:
-                bot.send_message(chat_id, "رسالة من الاونر @adi_amr:\n\n" + m.text)
-                count += 1
-            except:
-                pass
-        bot.send_message(m.chat.id, "تم يا معلم روشت على " + str(count) + " واحد", reply_markup=main_kb(True))
-        wait_for.pop(uid, None)
+                bot.send_message(int(target), "🎉 **الـمـعـلـم فـك حـبـسـك !**\n\n👑 **انت حر دلوقتي**\n⚠️ **متفتحش الخزينة تاني 😂**")
+            except: pass
+            bot.send_message(c.message.chat.id, f"✅ **فكيت حبس `{target}`**", reply_markup=admin_kb())
         return
 
-    if isinstance(mode, str) and mode.startswith("quiz_"):
-        correct = mode.replace("quiz_", "")
-        if correct in m.text:
-            if owner:
-                bot.send_message(m.chat.id, "صح يا معلم، انت ذكي", reply_markup=main_kb(True))
-            else:
-                bot.send_message(m.chat.id, "صح، انت ذكي", reply_markup=main_kb(False))
-        else:
-            if owner:
-                bot.send_message(m.chat.id, "غلط يا معلم الاجابة: " + correct, reply_markup=main_kb(True))
-            else:
-                bot.send_message(m.chat.id, "غلط، الاجابة: " + correct, reply_markup=main_kb(False))
-        wait_for.pop(uid, None)
-        return
+    # ===== ازرار المعلم العادية =====
+    if uid == OWNER_ID:
+        if d == "turn_off":
+            data["online"]=False; save()
+            bot.send_message(c.message.chat.id, f"🔴 **البوت اتطفى**\n\n📝 {data.get('off_msg','')}", reply_markup=admin_kb()); return
+        if d == "turn_on":
+            data["online"]=True; save()
+            bot.send_message(c.message.chat.id, "🟢 **البوت اشتغل تاني 🔥**", reply_markup=admin_kb()); return
+        if d == "change_off_msg":
+            data["mode"][str(uid)]="change_off"; save()
+            bot.send_message(c.message.chat.id, f"📝 **رسالة الطفي الحالية :**\n{data.get('off_msg','')}\n\n✍️ **ابعت الجديدة**"); return
+        if d == "show_off_msg":
+            bot.send_message(c.message.chat.id, f"👀 **رسالة الطفي :**\n{data.get('off_msg','')}", reply_markup=admin_kb()); return
+        if d == "broadcast_btn":
+            data["mode"][str(uid)]="broadcast"; save()
+            bot.send_message(c.message.chat.id, "📢 **ابعت الرسالة اللي عايز تبعتها للكل**"); return
+        if d == "gift_all":
+            for u in data["users"]:
+                try: add_pts(u,20); bot.send_message(u,"🎁 **المعلم بعتلك +20 نقطة**")
+                except: pass
+            bot.send_message(c.message.chat.id,"✅ اتبعتت للكل", reply_markup=admin_kb()); return
+        if d == "glitch_all":
+            for u in data["users"]:
+                try: add_pts(u,100); bot.send_message(u,"🐛 **طفرة للكل +100**")
+                except: pass
+            bot.send_message(c.message.chat.id,"✅ طفرة اتبعتت للكل", reply_markup=admin_kb()); return
+        if d == "blocked_list":
+            bot.send_message(c.message.chat.id,"✅ مفيش حد محظور" if not data["blocked"] else "🚫 المحظورين", reply_markup=admin_kb()); return
+        if d == "stats":
+            bot.send_message(c.message.chat.id,f"📊 **ا حـصـائـيـات**\n\n👥 {len(data['users'])}\n💰 {sum(data['points'].values())}\n⛓️ {len(data['jail'])} محبوس\n📶 {'🟢 شغال' if data['online'] else '🔴 مطفي'}", reply_markup=admin_kb()); return
 
-    if mode == "draw":
-        prompt = m.text.strip()
-        bot.send_chat_action(m.chat.id, 'upload_photo')
-        url = "https://image.pollinations.ai/prompt/" + requests.utils.quote(prompt) + "?width=1024&height=1024&seed=" + uuid.uuid4().hex[:6] + "&nologo=true"
-        if owner:
-            cap = "خلصت يا معلم\n" + prompt
-        else:
-            cap = "خلصت\n" + prompt
-        bot.send_photo(m.chat.id, url, caption=cap, reply_markup=main_kb(owner))
-        wait_for.pop(uid, None)
+    if d=="check_sub":
+        if is_sub(uid): bot.send_message(c.message.chat.id,"✅ **ا شـتـركـت .. ا هـلا بـيـك 🔥**"); bot.send_message(c.message.chat.id, WELCOME, reply_markup=user_kb(uid), parse_mode="Markdown")
+        else: bot.answer_callback_query(c.id,"❌ لسه مش مشترك", show_alert=True)
         return
+    if uid!=OWNER_ID and not is_sub(uid): bot.send_message(c.message.chat.id,"⚠️ **ا شـتـرك ا لا ول**", reply_markup=force_kb()); return
 
-    if mode == "code":
-        q = "اعملي كود: " + m.text + "، اكتبه كامل واشرحه ببساطة بالعامية المصرية الروشة"
-    elif mode == "translate":
-        q = "ترجم النص ده للعربي والانجليزي: " + m.text
-    elif mode == "summary":
-        q = "لخص النص ده ببساطة في نقاط: " + m.text
-    elif mode == "dl":
-        if owner:
-            bot.send_message(m.chat.id, "ده مش لينك يا معلم، ابعت لينك فيديو", reply_markup=main_kb(True))
-        else:
-            bot.send_message(m.chat.id, "ده مش لينك، ابعت لينك فيديو", reply_markup=main_kb(False))
+    if d=="back_home":
+        if uid==OWNER_ID: bot.send_message(c.message.chat.id,"👑 لوحة المعلم", reply_markup=admin_kb())
+        else: bot.send_message(c.message.chat.id, WELCOME, reply_markup=user_kb(uid), parse_mode="Markdown")
         return
+    elif d=="my_points": bot.send_message(c.message.chat.id, f"💎 **نـقـطـك : {pts(uid)}**\n🏅 **رتـبـتـك : {rank(uid)}**")
+    elif d=="owner": bot.send_message(c.message.chat.id,f"👑 **الـمـعـلـم : عـدي عـمـرو**\n💎 {OWNER_USERNAME}\n📢 {FORCE_LINK}")
+    elif d=="invite":
+        link=f"https://t.me/{bot.get_me().username}?start={uid}"
+        bot.send_message(c.message.chat.id,f"🎁 **لـيـنـك دعـوتـك :**\n`{link}`", parse_mode="Markdown")
+    elif d=="daily":
+        today=str(date.today())
+        if data["last_daily"].get(str(uid))==today: bot.send_message(c.message.chat.id,"⏳ **ا خـدت هـديـتـك**")
+        else: data["last_daily"][str(uid)]=today; add_pts(uid,20); bot.send_message(c.message.chat.id,f"🎁 **+20 نـقـطـة**")
+    elif d=="spin":
+        today=str(date.today())
+        if data["last_spin"].get(str(uid))==today: bot.send_message(c.message.chat.id,"🎰 **لـيـك لـفـة واحـدة**")
+        else:
+            data["last_spin"][str(uid)]=today; win=random.choice([5,10,10,20,20,30,50,100,0]); add_pts(uid,win); bot.send_message(c.message.chat.id,f"🎰 **كـسـبـت {win} نـقـطـة !**")
+    elif d=="top":
+        s=sorted(data["points"].items(), key=lambda x: x[1], reverse=True)[:10]
+        if not s: bot.send_message(c.message.chat.id,"🏆 لـسـه مـفـيـش حـد")
+        else:
+            txt="🏆 **لـوحـة الـشـرف**\n\n"
+            for i,(u,p) in enumerate(s):
+                try: name=bot.get_chat(int(u)).first_name
+                except: name=u
+                txt+=f"{i+1} - {name} - **{p}**\n"
+            bot.send_message(c.message.chat.id, txt, parse_mode="Markdown")
+    elif d=="how_send": bot.send_message(c.message.chat.id,"💬 **ا بـعـت اي حـاجـة هـنـا .. هـتـوصـل لـلـمـعـلـم فـورا**")
+    elif d.startswith("block_"):
+        t=int(d.split("_")[1])
+        if t not in data["blocked"]: data["blocked"].append(t); save()
+        bot.send_message(c.message.chat.id,f"🚫 تم حظر `{t}`")
+    elif d.startswith("unblock_"):
+        t=int(d.split("_")[1])
+        if t in data["blocked"]: data["blocked"].remove(t); save()
+        bot.send_message(c.message.chat.id,f"✅ تم فك حظر `{t}`")
     else:
-        q = m.text
+        bot.send_message(c.message.chat.id, "💬 **ا بـعـت اي حـاجـة هـنـا**")
 
-    bot.send_chat_action(m.chat.id, 'typing')
-    ans = ask_ai(uid, q, owner=owner)
-    for i in range(0, len(ans), 4000):
-        chunk = ans[i:i+4000]
-        bot.send_message(m.chat.id, chunk)
-    if owner:
-        bot.send_message(m.chat.id, "عايز حاجة تاني يا معلم؟ دوس على زرار", reply_markup=main_kb(True))
-    else:
-        bot.send_message(m.chat.id, "عايز حاجة تاني؟ دوس على زرار", reply_markup=main_kb(False))
-    wait_for.pop(uid, None)
+@bot.message_handler(content_types=['text','photo','voice','video','sticker','document','audio','animation','video_note'])
+def direct(m):
+    uid=m.from_user.id
+    if uid in data["blocked"]: return
+    txt=m.text or ""
+    mode=data["mode"].get(str(uid),"")
 
-@bot.callback_query_handler(func=lambda c: c.data.startswith("video_") or c.data.startswith("audio_"))
-def handle_dl(c):
-    typ, uid = c.data.split("_")
-    url = links.get(uid)
-    if not url:
+    # ===== لو محبوس - امنع اي رسالة =====
+    if is_jailed(uid) and uid != OWNER_ID:
+        # لو بيطلب عفو - سيبه يبعت
+        if mode == "prison_appeal_text":
+            bot.send_message(OWNER_ID, f"🙏 **رسالة من السجين**\n\n👤 {m.from_user.first_name}\n🆔 `{uid}`\n\n{txt}")
+            bot.send_message(m.chat.id, "🙏 **وصلت رسالتك للمعلم .. استنى العفو**", reply_markup=prison_kb(uid))
+            data["mode"][str(uid)]=""; save()
+            return
+        bot.send_message(m.chat.id, f"⛓️ **ا نـت مـحـبـوس سـنـة سـجـن !**\n\n📜 {data['jail'][str(uid)]['reason']}\n⏳ فاضلك : {jail_remaining(uid)} يوم\n\n🙏 **دوس على ( اطلب عفو من المعلم )**", reply_markup=prison_kb(uid))
         return
-    bot.edit_message_text("بنحمل يا معلم...", c.message.chat.id, c.message.message_id)
-    out = "/tmp/" + uid + (".mp3" if typ == "audio" else ".mp4")
-    try:
-        if typ == "audio":
-            subprocess.run(["yt-dlp", "-x", "--audio-format", "mp3", "-o", out, url], check=True, timeout=180)
-            with open(out, 'rb') as f:
-                bot.send_audio(c.message.chat.id, f, caption="خلص يا معلم")
-        else:
-            subprocess.run(["yt-dlp", "-f", "mp4/best/best", "-o", out, url], check=True, timeout=180)
-            with open(out, 'rb') as f:
-                bot.send_video(c.message.chat.id, f, caption="خلص يا معلم")
-        bot.delete_message(c.message.chat.id, c.message.message_id)
-    except:
-        bot.edit_message_text("مش عارف احمله يا معلم", c.message.chat.id, c.message.message_id)
 
-print("بوت عدي النهائي شغال...")
+    # ===== المعلم =====
+    if uid==OWNER_ID and m.content_type=='text':
+        if mode=="change_off":
+            data["off_msg"]=txt.strip(); data["mode"][str(uid)]=""; save()
+            bot.send_message(m.chat.id, f"✅ **اتغيرت رسالة الطفي**\n\n📝 {txt}", reply_markup=admin_kb()); return
+        if mode=="broadcast":
+            data["mode"][str(uid)]=""; save()
+            c=0
+            for u in data["users"]:
+                try:
+                    if is_sub(u): bot.send_message(u, f"📢 **رسالة من المعلم 👑**\n\n{txt}"); c+=1
+                except: pass
+            bot.send_message(m.chat.id, f"✅ اتبعتت لـ {c}", reply_markup=admin_kb()); return
+        if m.reply_to_message:
+            orig=str(m.reply_to_message.message_id)
+            if orig in data["map"]:
+                target=data["map"][orig]
+                try:
+                    if m.content_type=='text': bot.send_message(target,f"👑 **رد المعلم :**\n\n{m.text}")
+                    else: bot.send_message(target,"👑 **المعلم بعتلك رسالة :**"); bot.copy_message(target,m.chat.id,m.message_id)
+                    bot.reply_to(m,"✅ تم ارسال ردك")
+                except: bot.reply_to(m,"❌ مش عارف ابعتله")
+                return
+            else: bot.reply_to(m,"⚠️ اعمل Reply"); return
+        else:
+            if m.text and m.text.startswith("/"): return
+            bot.reply_to(m,"💬 اعمل Reply عشان ترد", reply_markup=admin_kb()); return
+
+    # ===== كلمة سر الخزينة =====
+    if m.content_type=='text' and mode=="vault_password":
+        data["mode"][str(uid)]=""; save()
+        # المعلم مستحيل يوصل هنا لانه بيفتح على طول
+        if txt.strip() == VAULT_PASSWORD:
+            # اتقفش ! - حبس سنة
+            jail_user(uid, reason="فتح خزينة النقاط من غير إذن المعلم 🏦")
+            name = m.from_user.first_name
+            username = "@"+m.from_user.username if m.from_user.username else "مفيش يوزر"
+            # ابعت للمعلم
+            bot.send_message(OWNER_ID, f"🚨 **حـرامـي ا تـقـفـش !**\n\n👤 {name}\n🆔 `{uid}`\n🔗 {username}\n\n🏦 **فتح الخزينة بكلمة السر 123**\n⛓️ **اتحبس سنة سجن تلقائي**\n\n👇 دوس على ( سنة سجن ) عشان تفك حبسه او تسيبه")
+            # ابعت للمحبوس قايمة السجن
+            bot.send_message(m.chat.id, f"""╔══════════════════╗
+   ⛓️  ا تـقـفـشـت !  ⛓️
+╚══════════════════╝
+
+😂 **فـكـرت نـفـسـك الـمـعـلـم ؟**
+
+🏦 **فتحت الخزينة بكلمة السر 123**
+⛓️ **ا تـحـكـم عـلـيـك بـسـنـة سـجـن**
+
+━━━━━━━━━━━━━━━━━━
+📜 **السبب : فتح الخزينة من غير إذن**
+⏳ **فاضلك : 365 يوم**
+👑 **المعلم بس اللي يفك حبسك**
+
+🙏 **اطلب عفو من المعلم**
+""", reply_markup=prison_kb(uid))
+            # سجل في اللوج
+            data["vault_logs"].append({"uid": uid, "name": name, "time": time.time()})
+            save()
+            return
+        else:
+            bot.send_message(m.chat.id, f"❌ **كـلـمـة الـسـر غـلـط**\n\n🔐 **حاول تاني .. او متلعبش في الخزينة**\n\n⚠️ **لو كتبت الصح وانت مش المعلم .. سنة سجن**", reply_markup=vault_kb())
+            return
+
+    if not data["online"]:
+        bot.send_message(m.chat.id, off_text()); return
+    if not is_sub(uid):
+        bot.send_message(m.chat.id,"⚠️ **ا شـتـرك فـي الـقـنـاة ا لا ول**", reply_markup=force_kb()); return
+
+    # تواصل عادي
+    now=time.time()
+    if now - data["last_msg"].get(str(uid),0) < 1.2: return
+    data["last_msg"][str(uid)]=now; save()
+    name=m.from_user.first_name; username="@"+m.from_user.username if m.from_user.username else "مفيش يوزر"
+    head=f"📩 **ر سـالـة جـديـدة**\n\n👤 {name}\n🆔 `{uid}`\n🔗 {username}\n💎 {pts(uid)} نقطة | {rank(uid)}\n━━━━━━━━━━\n↩️ **ا عـمـل Reply عـشـان تـرد**"
+    bot.send_message(OWNER_ID, head, parse_mode="Markdown")
+    sent=bot.copy_message(OWNER_ID, m.chat.id, m.message_id)
+    data["map"][str(sent.message_id)]=uid; save()
+    kb=InlineKeyboardMarkup(row_width=2); kb.add(InlineKeyboardButton("🚫 بـلـوك", callback_data=f"block_{uid}"), InlineKeyboardButton("✅ فـك بـلـوك", callback_data=f"unblock_{uid}"))
+    bot.send_message(OWNER_ID,"👆 رسـالـتـه", reply_markup=kb)
+    bot.send_message(m.chat.id,"✅ **و صـلـت لـلـمـعـلـم 👑**")
+
+print("بوت المعلم + خزينة + سنة سجن شغال 🔥")
 bot.infinity_polling()
