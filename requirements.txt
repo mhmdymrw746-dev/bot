@@ -1,4 +1,6 @@
-pyTelegramBotAPI
-Flask
-requests
-yt-dlp
+pyTelegramBotAPI==4.18.2
+yt-dlp==2024.10.7
+requests==2.32.3
+qrcode==7.4.2
+Pillow==10.4.0
+python-dotenv==1.0.1
