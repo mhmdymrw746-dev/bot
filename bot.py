@@ -71,7 +71,7 @@ def total_points(): return sum(data["points"].values())
 def fmt(n):
     try: return f"{int(n):,}"
     except: return str(n)
-       def bodyguard_status():
+def bodyguard_status():
     bg = data["bodyguard"]
     now = time.time()
     if bg.get("sleeping") and now >= bg.get("sleep_until", 0):
