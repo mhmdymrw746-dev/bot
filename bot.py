@@ -1,7 +1,7 @@
-# ╔══════════════════════════════════════════╗
-#   👑 بـوت الـمـعـلـم - الـوحـش + الـحـارس 👑
-#   🏷️ 30 مـزاد جـاهـز + 🛡️ حـارس تـلـقـائـي
-# ╚══════════════════════════════════════════╝
+# ╔══════════════════════════════════════════════════╗
+#   👑 بـوت الـمـعـلـم V3 - الـحـارس الـمـجـنـون + مـزاد حـقـيـقـي 👑
+#   🛡️ قـسـم ا خـتـراق الـحـارس + 🏷️ مـزاد بـا نـسـحـاب + عـقـابـات صـعـبـة
+# ╚══════════════════════════════════════════════════╝
 import telebot
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 import json, os, time, random, re, requests, threading, string
@@ -10,7 +10,7 @@ from flask import Flask
 
 app = Flask(__name__)
 @app.route('/')
-def home(): return "👑 بوت المعلم شغال 🔥"
+def home(): return "👑 بوت المعلم V3 شغال 🔥"
 def run_flask():
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
@@ -23,24 +23,25 @@ FORCE_CHANNEL = "@yuoe80"
 FORCE_LINK = "https://t.me/yuoe80"
 bot = telebot.TeleBot(BOT_TOKEN)
 
-# ──── 🛡️ اعدادات الحارس ────
-AUTO_GUARD = True  # شغال تلقائي
-BAD_WORDS = ["كسم","متناك","شرموط","خول","عرص","زبي","كس","نيك","متناكة","يابن","يابن الكلب","يا كلب","يا حيوان","احا","خنزير","قحبة","زانية","عرص","متناك","كسمك","يا وسخ","يا زبالة","يا حمار","غبي","متخلف","ابن كلب","ابن وسخة","يا معرص","متناك","خول","شرموطه"]
-BAD_LINKS = ["t.me/","telegram.me/","http","www.",".com",".net","bit.ly","tiktok.com","instagram.com"]
-SPAM_LIMIT = 5  # 5 رسايل في 10 ثواني = سبام
+# ──── 🛡️ اعدادات الحارس V2 ────
+BAD_WORDS = ["كسم","متناك","شرموط","خول","عرص","زبي","كس","نيك","متناكة","يابن","يابن الكلب","يا كلب","يا حيوان","احا","خنزير","قحبة","زانية","عرص","متناك","كسمك","يا وسخ","يا زبالة","يا حمار","غبي","متخلف","ابن كلب","ابن وسخة","يا معرص","متناك","خول","شرموطه","fuck","shit","bitch","damn","asshole","bastard","whore","dick","pussy","كس امك","كسم امك","يابن الوسخة","يابن الحرام","يا ابن","يا عرص","يا خول","يا شرموط","يا متناك","كلب","حمار","حيوان","زبالة","وسخ","قذر","معفن","اهبل","عبيط","متخلف","مجنون","غبي"]
+BAD_LINKS = ["t.me/","telegram.me/","http","www.",".com",".net",".org","bit.ly","tiktok.com","instagram.com","facebook.com","youtube.com","youtu.be"]
+SPAM_LIMIT = 4
+MAX_LINK_POINTS = 11000000000000000000000
 
 if os.path.exists("data.json"):
     data = json.load(open("data.json"))
 else:
-    data = {"users": [], "blocked": [], "last_msg": {}, "map": {}, "online": True, "off_msg": "المعلم اوفلاين دلوقتي", "points": {}, "refs": {}, "last_daily": {}, "last_spin": {}, "vip": [], "mode": {}, "jail": {}, "vault_logs": [], "vault_opens": 0, "streak": {}, "temp_target": {}, "links": {}, "auctions": {}, "auction_id": 0, "warns": {}, "muted": {}, "spam": {}, "guard_log": [], "guard_on": True}
+    data = {"users": [], "blocked": [], "last_msg": {}, "map": {}, "online": True, "off_msg": "المعلم اوفلاين دلوقتي", "points": {}, "refs": {}, "last_daily": {}, "last_spin": {}, "vip": [], "mode": {}, "jail": {}, "vault_logs": [], "vault_opens": 0, "streak": {}, "temp_target": {}, "links": {}, "auctions": {}, "auction_id": 0, "warns": {}, "muted": {}, "spam": {}, "guard_log": [], "guard_on": True, "hack_tries": {}, "last_text": {}, "guard_settings": {"anti_bad": True, "anti_link": True, "anti_spam": True, "anti_caps": True, "anti_emoji": True, "anti_forward": True, "anti_sticker": True}}
 
-for k in ["jail","vault_logs","streak","temp_target","links","auctions","warns","muted","spam","guard_log"]:
+for k in ["jail","vault_logs","streak","temp_target","links","auctions","warns","muted","spam","guard_log","hack_tries","last_text","guard_settings"]:
     if k not in data: data[k] = {}
 if "vault_opens" not in data: data["vault_opens"] = 0
 if "auction_id" not in data: data["auction_id"] = 0
 if "guard_on" not in data: data["guard_on"] = True
+if "guard_settings" not in data or not data["guard_settings"]:
+    data["guard_settings"] = {"anti_bad": True, "anti_link": True, "anti_spam": True, "anti_caps": True, "anti_emoji": True, "anti_forward": True, "anti_sticker": True}
 
-# ──── 🏷️ المزادات الجاهزة - 30 مزاد ────
 READY_AUCTIONS = [
     ("👑 لقب VIP لمدة اسبوع", "اللي يكسب هيبقى VIP اسبوع كامل", 50),
     ("📌 تثبيت رسالتك في القناة يوم كامل", "رسالتك هتتثبت والكل يشوفها", 50),
@@ -72,11 +73,12 @@ READY_AUCTIONS = [
     ("📱 كارت شحن 25 جنيه", "كارت شحن حقيقي", 2000),
     ("🎧 سماعة بلوتوث", "سماعة بلوتوث اصلية", 5000),
     ("💸 كاش 50 جنيه فودافون كاش", "50 جنيه كاش حقيقي", 5000),
+    ("🏆 سيارة لعبة في المزاد الكبير", "مزاد تقيل جدا", 100000000000),
+    ("👑 قصر المعلم - لقب اسطوري للابد", "لقب مش هيتكرر", 100000000000),
 ]
 
 VAULT_PASSWORD = "123"
 JAIL_DAYS = 365
-MAX_LINK_POINTS = 11000000000000000000000
 
 def save():
     try: json.dump(data, open("data.json","w"))
@@ -90,7 +92,6 @@ def total_points(): return sum(data["points"].values())
 def fmt(n):
     try: return f"{int(n):,}"
     except: return str(n)
-
 def rank(uid):
     p = pts(uid)
     if p >= 11000000000000000000000: return "👑👑 إله المملكة الأعظم"
@@ -112,20 +113,17 @@ def rank(uid):
     if p >= 50: return "⭐ نشط"
     if p >= 10: return "👤 عضو نشط"
     return "👤 عضو جديد"
-
 def is_sub(uid):
     if uid == OWNER_ID: return True
     try:
         m = bot.get_chat_member(FORCE_CHANNEL, uid)
         return m.status in ["member","administrator","creator","restricted"]
     except: return True
-
 def force_kb():
     kb = InlineKeyboardMarkup(row_width=1)
     kb.add(InlineKeyboardButton("📢 ┃ اشترك في القناة ┃ 📢", url=FORCE_LINK), InlineKeyboardButton("✅ ┃ اتأكد اني اشتركت ┃ ✅", callback_data="check_sub"), InlineKeyboardButton("👑 ┃ المعلم ┃ 👑", callback_data="owner"))
     return kb
-def force_text():
-    return "⚠️ اشترك الاول ⚠️\n\n📢 لازم تشترك في قناة المعلم\n👑 عشان البوت يفتحلك"
+def force_text(): return "⚠️ اشترك الاول ⚠️\n\n📢 لازم تشترك في قناة المعلم\n👑 عشان البوت يفتحلك"
 def is_jailed(uid):
     info = data["jail"].get(str(uid))
     if not info: return False
@@ -149,64 +147,98 @@ def mute_remaining(uid):
     if not info: return 0
     return max(0, int((info["until"] - time.time()) // 60))
 
-# ──── 🛡️ الحارس التلقائي ────
-def guard_check(uid, text, chat_id):
+# ──── 🛡️ الحارس V2 - 12 حماية ────
+def guard_check(uid, text, msg):
     if uid == OWNER_ID: return None
     if not data.get("guard_on", True): return None
+    gs = data.get("guard_settings", {})
+    if msg.content_type == 'sticker' and gs.get("anti_sticker"):
+        lst = data["spam"].get(str(uid)+"_sticker", [])
+        now = time.time(); lst = [t for t in lst if now - t < 10]; lst.append(now); data["spam"][str(uid)+"_sticker"] = lst; save()
+        if len(lst) >= 3: return ("sticker_spam", "استيكر سبام")
+        return None
+    if msg.forward_from or msg.forward_from_chat:
+        if gs.get("anti_forward"): return ("forward", "تحويل رسايل")
     if not text: return None
     low = text.lower()
-    # 1 - شتيمة
-    for w in BAD_WORDS:
-        if w in low:
-            return ("bad_word", w)
-    # 2 - لينك
-    for l in BAD_LINKS:
-        if l in low and "yuoe80" not in low:
-            return ("link", l)
-    # 3 - سبام - رسايل كتير ورا بعض
-    now = time.time()
-    lst = data["spam"].get(str(uid), [])
-    lst = [t for t in lst if now - t < 10]
-    lst.append(now)
-    data["spam"][str(uid)] = lst; save()
-    if len(lst) >= SPAM_LIMIT:
-        return ("spam", "سبام")
-    # 4 - رسالة طويلة جدا
-    if len(text) > 1000:
-        return ("long", "رسالة طويلة")
+    if gs.get("anti_bad"):
+        for w in BAD_WORDS:
+            if w in low: return ("bad_word", w)
+    if gs.get("anti_link"):
+        for l in BAD_LINKS:
+            if l in low and "yuoe80" not in low: return ("link", l)
+    if gs.get("anti_spam"):
+        now = time.time(); lst = data["spam"].get(str(uid), []); lst = [t for t in lst if now - t < 10]; lst.append(now); data["spam"][str(uid)] = lst; save()
+        if len(lst) >= SPAM_LIMIT: return ("spam", "سبام")
+        # تكرار نفس الرسالة
+        if data["last_text"].get(str(uid)) == text: return ("repeat", "تكرار نفس الرسالة")
+        data["last_text"][str(uid)] = text; save()
+    if gs.get("anti_caps") and len(text) > 10 and sum(1 for c in text if c.isupper()) / len(text) > 0.8:
+        return ("caps", "كابس لوك")
+    if gs.get("anti_emoji"):
+        emojis = len(re.findall(r'[\U0001F600-\U0001F64F\U0001F300-\U0001F5FF\U0001F680-\U0001F6FF]', text))
+        if emojis >= 8: return ("emoji", "ايموجي كتير")
+    if text.count("@") >= 3: return ("mention", "منشن كتير")
+    if len(text) > 1000: return ("long", "رسالة طويلة")
     return None
 
-def punish(uid, reason, chat_id, name=""):
+def punish(uid, reason, chat_id, name="", level=1):
     warns = data["warns"].get(str(uid), 0) + 1
     data["warns"][str(uid)] = warns; save()
     data["guard_log"].append({"uid": uid, "name": name, "reason": reason, "warn": warns, "time": time.time()}); save()
     if warns == 1:
-        bot.send_message(chat_id, f"⚠️ ┃ تحذير 1 / 4 ┃ ⚠️\n\n👤 {name}\n📜 السبب: {reason}\n\n💡 لو كررتها تاني هتتعاقب")
-        try: bot.send_message(OWNER_ID, f"🛡️ ┃ الحارس حذر واحد ┃\n👤 {name} - {uid}\n📜 {reason}\n⚠️ تحذير {warns}")
-        except: pass
+        bot.send_message(chat_id, f"⚠️ ┃ تحذير 1 / 5 ┃ ⚠️\n\n👤 {name}\n📜 السبب: {reason}\n\n💡 لو كررتها تاني هتتعاقب جامد")
     elif warns == 2:
-        bot.send_message(chat_id, f"⚠️ ┃ تحذير 2 / 4 ┃ ⚠️\n\n👤 {name}\n📜 السبب: {reason}\n➖ خصمت منك 50 نقطة")
-        add_pts(uid, -50)
-        try: bot.send_message(OWNER_ID, f"🛡️ ┃ الحارس خصم 50 من واحد ┃\n👤 {name}\n📜 {reason}")
-        except: pass
+        add_pts(uid, -100)
+        bot.send_message(chat_id, f"⚠️ ┃ تحذير 2 / 5 ┃ ⚠️\n\n👤 {name}\n📜 {reason}\n➖ خصمت منك 100 نقطة\n💎 نقاطك: {fmt(pts(uid))}")
     elif warns == 3:
-        data["muted"][str(uid)] = {"until": time.time() + 3600, "reason": reason}; save()
-        bot.send_message(chat_id, f"🔇 ┃ اتكتمت ساعة ┃ 🔇\n\n👤 {name}\n📜 السبب: {reason}\n⏰ هتتفك بعد ساعة")
-        try: bot.send_message(OWNER_ID, f"🛡️ ┃ الحارس كتم واحد ساعة ┃\n👤 {name}\n📜 {reason}")
-        except: pass
+        add_pts(uid, -500)
+        data["muted"][str(uid)] = {"until": time.time() + 7200, "reason": reason}; save()
+        bot.send_message(chat_id, f"🔇 ┃ اتكتمت ساعتين + خصم 500 ┃ 🔇\n\n👤 {name}\n📜 {reason}\n⏰ هتتفك بعد ساعتين")
     elif warns == 4:
+        add_pts(uid, -5000)
         jail_user(uid, reason=f"الحارس حبسك - {reason}")
-        bot.send_message(chat_id, f"⛓️ ┃ اتحبست سنة ┃ ⛓️\n\n👤 {name}\n📜 السبب: {reason}\n\n😈 الحارس مسكك 4 مرات")
-        try: bot.send_message(OWNER_ID, f"🛡️ ┃ الحارس حبس واحد سنة ┃\n👤 {name} - {uid}\n📜 {reason}")
-        except: pass
+        bot.send_message(chat_id, f"⛓️ ┃ اتحبست سنة + خصم 5000 ┃ ⛓️\n\n👤 {name}\n📜 {reason}\n💎 نقاطك: {fmt(pts(uid))}")
     else:
+        set_pts(uid, 0)
         if uid not in data["blocked"]: data["blocked"].append(uid); save()
-        bot.send_message(chat_id, f"🚫 ┃ اتحظرت نهائي ┃ 🚫\n\n👤 {name}\n📜 السبب: {reason} - 5 تحذيرات")
-        try: bot.send_message(OWNER_ID, f"🛡️ ┃ الحارس حظر واحد نهائي ┃\n👤 {name} - {uid}\n📜 {reason}")
-        except: pass
+        bot.send_message(chat_id, f"🚫 ┃ اتحظرت نهائي + صفرت نقاطك ┃ 🚫\n\n👤 {name}\n📜 {reason} - 5 تحذيرات\n💀 نقاطك بقت 0")
+    try: bot.send_message(OWNER_ID, f"🛡️ ┃ الحارس عاقب واحد ┃\n👤 {name} - {uid}\n📜 {reason}\n⚠️ تحذير {warns} / 5\n💎 نقاطه: {fmt(pts(uid))}")
+    except: pass
 
-def off_text():
-    return f"🔴 البوت مطفي 🔴\n\n{data.get('off_msg','')}\n\n👑 المعلم : عدي عمرو\n📢 @yuoe80"
+def harsh_punish_hack(uid, chat_id, name):
+    # عقاب صعب جدا للي بيحاول يخترق الحارس
+    add_pts(uid, -10000)
+    data["muted"][str(uid)] = {"until": time.time() + 86400, "reason": "حاول يخترق الحارس"}; save()
+    jail_user(uid, reason="حاول يخترق الحارس - عقاب صعب")
+    data["warns"][str(uid)] = 4; save()
+    bot.send_message(chat_id, f"""╔══════════════════════╗
+   🚨  اتقفشت يا هاكر !  🚨
+╚══════════════════════╝
+
+😈 الحارس كان مستنيك !
+
+👤 {name}
+📜 السبب: حاولت تخترق الحارس وتعدل عليه
+
+💀 العقاب الصعب:
+➖ خصم 10000 نقطة
+🔇 كتم 24 ساعة
+⛓️ سجن سنة كاملة
+📢 فضيحة في القناة
+
+💎 نقاطك دلوقتي: {fmt(pts(uid))}
+
+😂 فكرت نفسك هاكر ؟ الحارس اذكى منك
+""")
+    try:
+        bot.send_message(OWNER_ID, f"🚨 ┃ واحد حاول يخترق الحارس واتقفش ! ┃\n👤 {name} - {uid}\n💀 خصمت منه 10000 + سجن + كتم")
+        for u in data["users"]:
+            try: bot.send_message(u, f"🚨 ┃ واحد اتقفش بيحاول يخترق الحارس 😂 ┃\n\n👤 {name}\n💀 اتخصم منه 10000 نقطة واتحبس سنة\n\n😈 اوعى حد يجرب !")
+            except: pass
+    except: pass
+
+def off_text(): return f"🔴 البوت مطفي 🔴\n\n{data.get('off_msg','')}\n\n👑 المعلم : عدي عمرو\n📢 @yuoe80"
 
 def user_kb(uid):
     kb = InlineKeyboardMarkup(row_width=2)
@@ -227,6 +259,7 @@ def user_kb(uid):
         InlineKeyboardButton("❓ ┃ سؤال وجواب ┃ ❓", callback_data="quiz"),
         InlineKeyboardButton("🔥 ┃ سلسلتي ┃ 🔥", callback_data="streak"),
         InlineKeyboardButton("🏷️ ┃ المزاد ┃ 🏷️", callback_data="auction_list"),
+        InlineKeyboardButton("🛡️ ┃ اخترق الحارس ┃ 🛡️", callback_data="hack_guard_menu"),
         InlineKeyboardButton("🏅 ┃ الرتب ┃ 🏅", callback_data="ranks"),
         InlineKeyboardButton("🛒 ┃ المتجر ┃ 🛒", callback_data="shop"),
         InlineKeyboardButton("🏆 ┃ لوحة الشرف ┃ 🏆", callback_data="top"),
@@ -235,7 +268,6 @@ def user_kb(uid):
         InlineKeyboardButton("📢 ┃ القناة ┃ 📢", url=FORCE_LINK),
     )
     return kb
-
 def prison_kb(uid):
     kb = InlineKeyboardMarkup(row_width=1)
     kb.add(InlineKeyboardButton(f"⛓️ ┃ فاضلك {jail_remaining(uid)} يوم ┃ ⛓️", callback_data="prison_status"), InlineKeyboardButton("📜 ┃ ليه اتحبست ؟ ┃ 📜", callback_data="prison_reason"), InlineKeyboardButton("🙏 ┃ اطلب عفو ┃ 🙏", callback_data="prison_appeal"), InlineKeyboardButton("👑 ┃ المعلم ┃ 👑", callback_data="owner"))
@@ -248,7 +280,6 @@ def vault_open_kb():
     kb = InlineKeyboardMarkup(row_width=2)
     kb.add(InlineKeyboardButton("💰 ┃ اجمالي النقاط ┃ 💰", callback_data="vault_total"), InlineKeyboardButton("👥 ┃ نقاط كل الناس ┃ 👥", callback_data="vault_all"), InlineKeyboardButton("🏆 ┃ اغنى 5 ┃ 🏆", callback_data="vault_top5"), InlineKeyboardButton("🔒 ┃ اقفل الخزينة ┃ 🔒", callback_data="back_home"))
     return kb
-
 def admin_kb():
     kb = InlineKeyboardMarkup(row_width=2)
     if data["online"]: kb.add(InlineKeyboardButton("🔴 ┃ طفي البوت ┃ 🔴", callback_data="turn_off"))
@@ -261,13 +292,14 @@ def admin_kb():
         InlineKeyboardButton("🔗 ┃ عمل رابط نقاط ┃ 🔗", callback_data="admin_make_link"),
         InlineKeyboardButton("📋 ┃ روابط النقاط ┃ 📋", callback_data="admin_links_list"),
         InlineKeyboardButton("🏷️ ┃ اعمل مزاد ┃ 🏷️", callback_data="admin_make_auction"),
-        InlineKeyboardButton("🏷️ ┃ مزادات جاهزة - 30 ┃ 🏷️", callback_data="ready_auctions"),
+        InlineKeyboardButton("🏷️ ┃ مزادات جاهزة ┃ 🏷️", callback_data="ready_auctions"),
         InlineKeyboardButton("🏷️ ┃ ادارة المزاد ┃ 🏷️", callback_data="admin_auction_manage"),
         InlineKeyboardButton("🎁 ┃ هدية لشخص ┃ 🎁", callback_data="admin_gift_one"),
         InlineKeyboardButton("👑 ┃ ادي VIP ┃ 👑", callback_data="admin_give_vip"),
         InlineKeyboardButton("🔥 ┃ صفر نقاط الكل ┃ 🔥", callback_data="admin_reset_all"),
         InlineKeyboardButton("🏅 ┃ الرتب ┃ 🏅", callback_data="ranks"),
-        InlineKeyboardButton("🛡️ ┃ الحارس - شغال ┃ 🛡️" if data.get("guard_on") else "🛡️ ┃ الحارس - مطفي ┃ 🛡️", callback_data="toggle_guard"),
+        InlineKeyboardButton(f"🛡️ ┃ الحارس - {'شغال' if data.get('guard_on') else 'مطفي'} ┃ 🛡️", callback_data="toggle_guard"),
+        InlineKeyboardButton("🛡️ ┃ اعدادات الحارس ┃ 🛡️", callback_data="guard_settings"),
         InlineKeyboardButton("📋 ┃ سجل الحارس ┃ 📋", callback_data="guard_log"),
         InlineKeyboardButton("⚠️ ┃ فك تحذير حد ┃ ⚠️", callback_data="admin_unwarn"),
         InlineKeyboardButton("🔇 ┃ فك كتم حد ┃ 🔇", callback_data="admin_unmute"),
@@ -282,23 +314,77 @@ def admin_kb():
         InlineKeyboardButton("🎁 ┃ هدية للكل ┃ 🎁", callback_data="gift_all"),
     )
     return kb
-
 def points_admin_kb():
     kb = InlineKeyboardMarkup(row_width=2)
-    kb.add(InlineKeyboardButton("💰 +10", callback_data="quick_add_10"), InlineKeyboardButton("💰 +50", callback_data="quick_add_50"), InlineKeyboardButton("💰 +100", callback_data="quick_add_100"), InlineKeyboardButton("💰 +500", callback_data="quick_add_500"), InlineKeyboardButton("💰 +1,000", callback_data="quick_add_1000"), InlineKeyboardButton("💰 +10,000", callback_data="quick_add_10000"), InlineKeyboardButton("💰 +100,000", callback_data="quick_add_100000"), InlineKeyboardButton("💰 +1,000,000", callback_data="quick_add_1000000"), InlineKeyboardButton("💰 +1 مليار", callback_data="quick_add_1000000000"), InlineKeyboardButton("💰 +11 سيكستليون", callback_data="quick_add_max"), InlineKeyboardButton("✍️ اكتب رقم مختلف", callback_data="admin_add_custom"), InlineKeyboardButton("🔙 رجوع للوحة", callback_data="back_home"))
+    kb.add(InlineKeyboardButton("💰 +10", callback_data="quick_add_10"), InlineKeyboardButton("💰 +50", callback_data="quick_add_50"), InlineKeyboardButton("💰 +100", callback_data="quick_add_100"), InlineKeyboardButton("💰 +500", callback_data="quick_add_500"), InlineKeyboardButton("💰 +1,000", callback_data="quick_add_1000"), InlineKeyboardButton("💰 +10,000", callback_data="quick_add_10000"), InlineKeyboardButton("💰 +100,000", callback_data="quick_add_100000"), InlineKeyboardButton("💰 +1,000,000", callback_data="quick_add_1000000"), InlineKeyboardButton("💰 +1 مليار", callback_data="quick_add_1000000000"), InlineKeyboardButton("💰 +100 مليار", callback_data="quick_add_100000000000"), InlineKeyboardButton("💰 +11 سيكستليون", callback_data="quick_add_max"), InlineKeyboardButton("✍️ اكتب رقم مختلف", callback_data="admin_add_custom"), InlineKeyboardButton("🔙 رجوع للوحة", callback_data="back_home"))
     return kb
 def link_amount_kb():
     kb = InlineKeyboardMarkup(row_width=2)
-    kb.add(InlineKeyboardButton("💰 100", callback_data="link_amt_100"), InlineKeyboardButton("💰 500", callback_data="link_amt_500"), InlineKeyboardButton("💰 1,000", callback_data="link_amt_1000"), InlineKeyboardButton("💰 10,000", callback_data="link_amt_10000"), InlineKeyboardButton("💰 100,000", callback_data="link_amt_100000"), InlineKeyboardButton("💰 1,000,000", callback_data="link_amt_1000000"), InlineKeyboardButton("💰 1 مليار", callback_data="link_amt_1000000000"), InlineKeyboardButton("💰 1 تريليون", callback_data="link_amt_1000000000000"), InlineKeyboardButton("👑 11 سيكستليون - MAX", callback_data="link_amt_max"), InlineKeyboardButton("✍️ اكتب رقم مختلف", callback_data="link_amt_custom"), InlineKeyboardButton("🔙 رجوع", callback_data="back_home"))
-    return kb
-def auction_kb(aid):
-    kb = InlineKeyboardMarkup(row_width=2)
-    kb.add(InlineKeyboardButton("➕ زود 10", callback_data=f"bid_{aid}_10"), InlineKeyboardButton("➕ زود 50", callback_data=f"bid_{aid}_50"), InlineKeyboardButton("➕ زود 100", callback_data=f"bid_{aid}_100"), InlineKeyboardButton("➕ زود 500", callback_data=f"bid_{aid}_500"), InlineKeyboardButton("➕ زود 1,000", callback_data=f"bid_{aid}_1000"), InlineKeyboardButton("✍️ زود رقم مختلف", callback_data=f"bid_custom_{aid}"), InlineKeyboardButton("🔙 رجوع للمزاد", callback_data="auction_list"))
+    kb.add(InlineKeyboardButton("💰 100", callback_data="link_amt_100"), InlineKeyboardButton("💰 500", callback_data="link_amt_500"), InlineKeyboardButton("💰 1,000", callback_data="link_amt_1000"), InlineKeyboardButton("💰 10,000", callback_data="link_amt_10000"), InlineKeyboardButton("💰 100,000", callback_data="link_amt_100000"), InlineKeyboardButton("💰 1,000,000", callback_data="link_amt_1000000"), InlineKeyboardButton("💰 1 مليار", callback_data="link_amt_1000000000"), InlineKeyboardButton("💰 100 مليار", callback_data="link_amt_100000000000"), InlineKeyboardButton("💰 1 تريليون", callback_data="link_amt_1000000000000"), InlineKeyboardButton("👑 11 سيكستليون - MAX", callback_data="link_amt_max"), InlineKeyboardButton("✍️ اكتب رقم مختلف", callback_data="link_amt_custom"), InlineKeyboardButton("🔙 رجوع", callback_data="back_home"))
     return kb
 
-WELCOME = "╔══════════════════════╗\n   👑  مملكة المعلم  👑\n╚══════════════════════╝\n\n🔥  المعلم : عدي عمرو\n💎  اليوزر : @adi_amr\n📢  القناة : @yuoe80\n\n━━━━━━━━━━━━━━━━━━━━\n💬  كلم المعلم مباشر\n📥  نزل اي فيديو - حتى المشفر\n🏷️  مزاد - اكتر واحد يزود يفوز\n🛡️  الحارس بيحمي البوت تلقائي\n━━━━━━━━━━━━━━━━━━━━\n🏦  الخزينة فيها مفاجأة\n💰  جرب تفتحها .. لو تعرف 😈\n━━━━━━━━━━━━━━━━━━━━\n"
+def auction_kb(aid, uid):
+    a = data["auctions"].get(aid, {})
+    kb = InlineKeyboardMarkup(row_width=2)
+    kb.add(
+        InlineKeyboardButton("➕ زود 100", callback_data=f"bid_{aid}_100"),
+        InlineKeyboardButton("➕ زود 1,000", callback_data=f"bid_{aid}_1000"),
+        InlineKeyboardButton("➕ زود 10,000", callback_data=f"bid_{aid}_10000"),
+        InlineKeyboardButton("➕ زود 1,000,000", callback_data=f"bid_{aid}_1000000"),
+        InlineKeyboardButton("➕ زود 1 مليار", callback_data=f"bid_{aid}_1000000000"),
+        InlineKeyboardButton("➕ زود 100 مليار", callback_data=f"bid_{aid}_100000000000"),
+        InlineKeyboardButton("✍️ اكتب اي رقم براحتك", callback_data=f"bid_custom_{aid}"),
+        InlineKeyboardButton("📋 سجل المزايدات", callback_data=f"auction_history_{aid}"),
+        InlineKeyboardButton("🏳️ انسحب من المزاد", callback_data=f"withdraw_{aid}"),
+        InlineKeyboardButton("🔙 رجوع للمزاد", callback_data="auction_list"),
+    )
+    return kb
+
+def hack_guard_kb():
+    kb = InlineKeyboardMarkup(row_width=1)
+    kb.add(
+        InlineKeyboardButton("🔓 حاول تطفي الحارس", callback_data="hack_try_off"),
+        InlineKeyboardButton("✏️ حاول تغير كلمة شتيمة", callback_data="hack_try_word"),
+        InlineKeyboardButton("🔗 حاول تسمح باللينكات", callback_data="hack_try_link"),
+        InlineKeyboardButton("💰 حاول تسرق نقاط من الحارس", callback_data="hack_try_steal"),
+        InlineKeyboardButton("👑 حاول تبقى ادمن", callback_data="hack_try_admin"),
+        InlineKeyboardButton("🔙 رجوع", callback_data="back_home"),
+    )
+    return kb
+
+WELCOME = "╔══════════════════════╗\n   👑  مملكة المعلم V3  👑\n╚══════════════════════╝\n\n🔥  المعلم : عدي عمرو\n💎  اليوزر : @adi_amr\n📢  القناة : @yuoe80\n\n━━━━━━━━━━━━━━━━━━━━\n💬  كلم المعلم مباشر\n📥  نزل اي فيديو - حتى المشفر\n🏷️  مزاد حقيقي - زايد بأي رقم\n🛡️  اخترق الحارس .. لو تقدر 😈\n━━━━━━━━━━━━━━━━━━━━\n🏦  الخزينة فيها مفاجأة\n💰  جرب تفتحها .. لو تعرف 😈\n━━━━━━━━━━━━━━━━━━━━\n"
 PRISON_WELCOME = "╔══════════════════════╗\n   ⛓️  سجن المعلم  ⛓️\n╚══════════════════════╝\n\n😂  انت اتقفشت !\n━━━━━━━━━━━━━━━━━━━━\n"
 RANKS_TEXT = "╔══════════════════════╗\n   🏅  رتب المملكة  🏅\n╚══════════════════════╝\n\n👤 عضو جديد - 0\n👤 عضو نشط - 10\n⭐ نشط - 50\n🔥 مميز - 100\n💎 VIP - 200\n👑 أسطورة - 500\n👑 أسطورة الأساطير - 1,000\n🏅 بطل المملكة - 5,000\n⭐ أسطورة - 10,000\n💎 أسطورة ذهبية - 100,000\n👑 ملك الملوك - 10,000,000\n🏆 مليونير - 100,000,000\n💎 ملياردير المملكة - 1,000,000,000\n👑 إمبراطور - 1,000,000,000,000\n🔥 إمبراطور الكون - 1,000,000,000,000,000\n💎 ملك المجرة - 1,000,000,000,000,000,000\n🌌 إله الكون - 1,000,000,000,000,000,000,000\n👑👑 إله المملكة الأعظم - 11,000,000,000,000,000,000,000\n"
+HACK_TEXT = """╔══════════════════════╗
+   🛡️  قسم اختراق الحارس  🛡️
+╚══════════════════════╝
+
+😈 فاكر نفسك هاكر ؟
+
+هنا تقدر تحاول تعدل على الحارس:
+🔓 تطفي الحارس
+✏️ تغير كلمة شتيمة
+🔗 تسمح باللينكات
+💰 تسرق نقاط من الحارس
+👑 تبقى ادمن
+
+━━━━━━━━━━━━━━━━━━━━
+⚠️ تحذير خطير:
+نسبة النجاح 5% بس !
+نسبة انك تتكشف 95% !
+
+💀 لو اتكشفت:
+➖ خصم 10000 نقطة
+🔇 كتم 24 ساعة
+⛓️ سجن سنة
+📢 فضيحة في القناة لكل الناس
+
+🎁 لو نجحت:
+💰 هتاخد 50000 نقطة
+👑 هتبقى اسطورة الهاكرز
+━━━━━━━━━━━━━━━━━━━━
+😈 هتجرب ؟ ولا خايف ؟
+"""
 QUIZ_Q = [("عاصمة مصر ايه ؟", ["القاهرة","اسكندرية","الجيزة"],0),("كم عدد ايام السنة ؟", ["365","360","366"],0),("اكبر كوكب ؟", ["المشتري","الارض","المريخ"],0),("لون السماء ؟", ["ازرق","احمر","اخضر"],0),("1+1 = ?", ["2","3","4"],0),("مين المعلم ؟", ["عدي عمرو","حد تاني","مش عارف"],0)]
 
 def decode_link(text):
@@ -361,7 +447,7 @@ def cmds(m):
         if is_jailed(uid) and uid != OWNER_ID:
             left = jail_remaining(uid); bot.send_message(m.chat.id, PRISON_WELCOME + f"\n\n⛓️ ┃ فاضلك : {left} يوم ┃ ⛓️\n📜 ┃ السبب : {data['jail'][str(uid)]['reason']} ┃", reply_markup=prison_kb(uid)); return
         if uid == OWNER_ID:
-            bot.send_message(m.chat.id, f"╔══════════════════╗\n   👑  اهلا يا معلم  👑\n╚══════════════════╝\n\n📶 ┃ {'🟢 شغال' if data['online'] else '🔴 مطفي'} ┃\n🏦 ┃ الخزينة : {fmt(total_points())} نقطة ┃\n👥 ┃ الناس : {len(data['users'])} ┃\n⛓️ ┃ المحبوسين : {len(data['jail'])} ┃\n🛡️ ┃ الحارس : {'🟢 شغال' if data.get('guard_on') else '🔴 مطفي'} ┃\n⚠️ ┃ تحذيرات اليوم : {len(data['guard_log'])} ┃", reply_markup=admin_kb()); return
+            bot.send_message(m.chat.id, f"👑 اهلا يا معلم 👑\n\n📶 {'🟢 شغال' if data['online'] else '🔴 مطفي'}\n🏦 الخزينة : {fmt(total_points())} نقطة\n👥 الناس : {len(data['users'])}\n⛓️ المحبوسين : {len(data['jail'])}\n🛡️ الحارس : {'🟢 شغال' if data.get('guard_on') else '🔴 مطفي'}\n⚠️ تحذيرات : {len(data['guard_log'])}\n🏷️ مزادات شغالة : {len([a for a in data['auctions'].values() if a.get('active')])}", reply_markup=admin_kb()); return
         if not data["online"]: bot.send_message(m.chat.id, off_text()); return
         if not is_sub(uid): bot.send_message(m.chat.id, force_text(), reply_markup=force_kb()); return
         bot.send_message(m.chat.id, WELCOME, reply_markup=user_kb(uid)); return
@@ -374,8 +460,8 @@ def cb(c):
             if is_sub(uid): bot.answer_callback_query(c.id, "✅ تمام اشتركت !", show_alert=True); bot.send_message(c.message.chat.id, WELCOME, reply_markup=user_kb(uid))
             else: bot.answer_callback_query(c.id, "❌ لسه مش اشتركت !", show_alert=True); bot.send_message(c.message.chat.id, force_text(), reply_markup=force_kb())
             return
-        if d == "owner": bot.send_message(c.message.chat.id, f"╔══════════════════╗\n   👑  المعلم  👑\n╚══════════════════╝\n\n🔥 عدي عمرو\n💎 {OWNER_USERNAME}\n📢 {FORCE_LINK}"); return
-        if d == "ranks": bot.send_message(c.message.chat.id, RANKS_TEXT + f"\n\n💎 ┃ نقاطك : {fmt(pts(uid))} ┃\n🏅 ┃ رتبتك : {rank(uid)} ┃"); return
+        if d == "owner": bot.send_message(c.message.chat.id, f"👑 المعلم 👑\n\n🔥 عدي عمرو\n💎 {OWNER_USERNAME}\n📢 {FORCE_LINK}"); return
+        if d == "ranks": bot.send_message(c.message.chat.id, RANKS_TEXT + f"\n\n💎 نقاطك : {fmt(pts(uid))}\n🏅 رتبتك : {rank(uid)}"); return
         if uid != OWNER_ID and not is_sub(uid): bot.send_message(c.message.chat.id, force_text(), reply_markup=force_kb()); return
         if is_jailed(uid) and uid != OWNER_ID:
             if d not in ["prison_status","prison_reason","prison_appeal","prison_list","owner"]:
@@ -384,10 +470,46 @@ def cb(c):
         if is_muted(uid) and uid != OWNER_ID and d not in ["owner","prison_status"]:
             bot.send_message(c.message.chat.id, f"🔇 ┃ انت متكتم ┃ 🔇\n⏰ فاضلك {mute_remaining(uid)} دقيقة\n📜 {data['muted'][str(uid)]['reason']}"); return
 
-        # ──── 🛡️ الحارس ────
+        # ──── 🛡️ قسم اختراق الحارس ────
+        if d == "hack_guard_menu":
+            bot.send_message(c.message.chat.id, HACK_TEXT, reply_markup=hack_guard_kb()); return
+        if d.startswith("hack_try_"):
+            # محاولات اختراق - 5% نجاح فقط
+            tries = data["hack_tries"].get(str(uid), 0)
+            if tries >= 3:
+                bot.send_message(c.message.chat.id, "🚫 ┃ خلصت محاولاتك النهارده ┃\n😈 الحارس قفشك كتير - جرب بكرة"); return
+            data["hack_tries"][str(uid)] = tries + 1; save()
+            # رسالة تشويق
+            bot.send_message(c.message.chat.id, "⏳ ┃ جاري الاختراق ... ┃\n\n💻 جاري اختراق الحارس ...\n🔓 جاري فك التشفير ...\n👀 الحارس بيبص عليك ...")
+            time.sleep(1)
+            # 5% نجاح
+            if random.randint(1, 100) <= 5:
+                add_pts(uid, 50000)
+                bot.send_message(c.message.chat.id, f"🎉 ┃ نجحت يا هاكر مجنون ! ┃ 🎉\n\n😱 اخترقت الحارس بجد !\n💰 اخدت 50000 نقطة\n👑 بقيت اسطورة الهاكرز\n💎 نقاطك: {fmt(pts(uid))}\n\n🔥 المعلم نفسه مصدوم منك")
+                try: bot.send_message(OWNER_ID, f"😱 ┃ واحد اخترق الحارس ونجح ! ┃\n👤 {c.from_user.first_name} - {uid}\n💰 اخد 50000")
+                except: pass
+                for u in data["users"]:
+                    try: bot.send_message(u, f"😱 ┃ واحد اخترق الحارس ونجح ! ┃\n\n👤 {c.from_user.first_name} اخترق الحارس واخد 50000 نقطة\n👑 بقى اسطورة الهاكرز")
+                    except: pass
+            else:
+                harsh_punish_hack(uid, c.message.chat.id, c.from_user.first_name)
+            return
+
+        # ──── 🛡️ اعدادات الحارس للمعلم ────
         if uid == OWNER_ID and d == "toggle_guard":
             data["guard_on"] = not data.get("guard_on", True); save()
             bot.send_message(c.message.chat.id, f"🛡️ ┃ الحارس بقى {'🟢 شغال' if data['guard_on'] else '🔴 مطفي'} ┃", reply_markup=admin_kb()); return
+        if uid == OWNER_ID and d == "guard_settings":
+            gs = data.get("guard_settings", {})
+            kb = InlineKeyboardMarkup(row_width=2)
+            for key, label in [("anti_bad","🚫 منع الشتيمة"),("anti_link","🔗 منع اللينكات"),("anti_spam","📩 منع السبام"),("anti_caps","🔠 منع الكابس لوك"),("anti_emoji","😂 منع الايموجي الكتير"),("anti_forward","↩️ منع التحويل"),("anti_sticker","🎭 منع استيكر سبام")]:
+                kb.add(InlineKeyboardButton(f"{label} : {'🟢' if gs.get(key) else '🔴'}", callback_data=f"toggle_gs_{key}"))
+            kb.add(InlineKeyboardButton("🔙 رجوع", callback_data="back_home"))
+            bot.send_message(c.message.chat.id, "🛡️ ┃ اعدادات الحارس ┃ 🛡️\n\nدوس على اي حماية عشان تشغلها او تطفيها", reply_markup=kb); return
+        if uid == OWNER_ID and d.startswith("toggle_gs_"):
+            key = d.replace("toggle_gs_","")
+            data["guard_settings"][key] = not data["guard_settings"].get(key, True); save()
+            bot.send_message(c.message.chat.id, f"✅ ┃ اتغيرت {key} ┃ ✅", reply_markup=admin_kb()); return
         if uid == OWNER_ID and d == "guard_log":
             if not data["guard_log"]: bot.send_message(c.message.chat.id, "✅ ┃ الحارس مامسكش حد لسه ┃ ✅"); return
             txt = "🛡️ ┃ سجل الحارس ┃ 🛡️\n\n"
@@ -403,27 +525,27 @@ def cb(c):
         if uid == OWNER_ID and d == "ready_auctions":
             kb = InlineKeyboardMarkup(row_width=1)
             for i, (title, desc, price) in enumerate(READY_AUCTIONS):
-                kb.add(InlineKeyboardButton(f"{title} - {price}", callback_data=f"ready_start_{i}"))
+                kb.add(InlineKeyboardButton(f"{title} - {fmt(price)}", callback_data=f"ready_start_{i}"))
             kb.add(InlineKeyboardButton("🔙 رجوع", callback_data="back_home"))
-            bot.send_message(c.message.chat.id, "🏷️ ┃ مزادات جاهزة - 30 مزاد ┃ 🏷️\n\n👆 دوس على اي واحد عشان تشغله على طول", reply_markup=kb); return
+            bot.send_message(c.message.chat.id, "🏷️ ┃ مزادات جاهزة ┃ 🏷️\n\n👆 دوس على اي واحد عشان تشغله على طول", reply_markup=kb); return
         if uid == OWNER_ID and d.startswith("ready_start_"):
             idx = int(d.replace("ready_start_","")); title, desc, price = READY_AUCTIONS[idx]
             data["auction_id"] += 1; aid = str(data["auction_id"])
-            data["auctions"][aid] = {"item": title, "desc": desc, "start_price": price, "top_bid": price, "top_bidder": None, "bids": [], "active": True, "time": time.time()}; save()
+            data["auctions"][aid] = {"item": title, "desc": desc, "start_price": price, "top_bid": price, "top_bidder": None, "bids": [], "active": True, "time": time.time(), "end_time": time.time() + 86400}; save()
             kb = InlineKeyboardMarkup(row_width=1); kb.add(InlineKeyboardButton("🏷️ شوف المزاد", callback_data=f"auction_view_{aid}"))
-            bot.send_message(c.message.chat.id, f"✅ ┃ اتعمل المزاد ! ┃ ✅\n\n🏷️ ┃ {title} ┃\n📝 ┃ {desc} ┃\n💰 ┃ بداية : {fmt(price)} ┃", reply_markup=kb)
+            bot.send_message(c.message.chat.id, f"✅ ┃ اتعمل المزاد ! ┃ ✅\n\n🏷️ ┃ {title} ┃\n📝 ┃ {desc} ┃\n💰 ┃ بداية : {fmt(price)} ┃\n⏰ ┃ هيخلص بعد 24 ساعة ┃", reply_markup=kb)
             for u in data["users"]:
-                try: bot.send_message(u, f"🏷️ ┃ مزاد جديد ! ┃ 🏷️\n\n🏷️ {title}\n📝 {desc}\n💰 بداية : {fmt(price)}\n\n👑 ┃ اكتر واحد يزود هيفوز ┃", reply_markup=InlineKeyboardMarkup().add(InlineKeyboardButton("🏷️ ادخل المزاد", callback_data=f"auction_view_{aid}")))
+                try: bot.send_message(u, f"🏷️ ┃ مزاد جديد ! ┃ 🏷️\n\n🏷️ {title}\n📝 {desc}\n💰 بداية : {fmt(price)}\n\n👑 ┃ اكتر واحد يزود هيفوز - تقدر تزايد بـ 100 مليار ┃", reply_markup=InlineKeyboardMarkup().add(InlineKeyboardButton("🏷️ ادخل المزاد", callback_data=f"auction_view_{aid}")))
                 except: pass
             return
 
         # ──── رابط نقاط ────
         if uid == OWNER_ID and d == "admin_make_link":
-            data["mode"][str(uid)] = "link_choose_amount"; save(); bot.send_message(c.message.chat.id, "🔗 ┃ عمل رابط نقاط ┃ 🔗\n\n💰 ┃ اختار كم نقطة في الرابط ┃\n⚡ ┃ ممكن يوصل لـ 11,000,000,000,000,000,000,000 ┃", reply_markup=link_amount_kb()); return
+            data["mode"][str(uid)] = "link_choose_amount"; save(); bot.send_message(c.message.chat.id, "🔗 ┃ عمل رابط نقاط ┃ 🔗\n\n💰 ┃ اختار كم نقطة في الرابط ┃", reply_markup=link_amount_kb()); return
         if uid == OWNER_ID and d.startswith("link_amt_"):
             val = d.replace("link_amt_","")
             if val == "max": amount = MAX_LINK_POINTS
-            elif val == "custom": data["mode"][str(uid)] = "link_custom_amount"; save(); bot.send_message(c.message.chat.id, "✍️ ┃ اكتب كم نقطة في الرابط ┃\n⚡ ┃ ممكن تكتب لحد 11000000000000000000000 ┃"); return
+            elif val == "custom": data["mode"][str(uid)] = "link_custom_amount"; save(); bot.send_message(c.message.chat.id, "✍️ ┃ اكتب كم نقطة في الرابط ┃"); return
             else: amount = int(val)
             data["temp_target"][str(uid)] = str(amount); data["mode"][str(uid)] = "link_choose_use"; save()
             kb = InlineKeyboardMarkup(row_width=2); kb.add(InlineKeyboardButton("👤 مرة واحدة بس", callback_data="link_use_1"), InlineKeyboardButton("👥 5 مرات", callback_data="link_use_5"), InlineKeyboardButton("👥 10 مرات", callback_data="link_use_10"), InlineKeyboardButton("♾️ مفتوح", callback_data="link_use_0"), InlineKeyboardButton("🔙 رجوع", callback_data="back_home"))
@@ -432,7 +554,7 @@ def cb(c):
             amount = int(data["temp_target"].get(str(uid), "0")); max_use = int(d.replace("link_use_","")); code = make_link_code()
             data["links"][code] = {"amount": str(amount), "max_use": max_use, "used": [], "by": str(uid), "time": time.time()}; data["mode"][str(uid)] = ""; save()
             link = f"https://t.me/{bot.get_me().username}?start=LINK_{code}"
-            bot.send_message(c.message.chat.id, f"✅ ┃ اتعمل الرابط ! ┃ ✅\n\n💰 ┃ فيه : {fmt(amount)} نقطة ┃\n👥 ┃ يقدر ياخد منه : {'مفتوح' if max_use==0 else str(max_use)} ┃\n\n🔗 ┃ الرابط :\n{link}\n\n💡 ┃ ابعته للناس - اللي يدوس عليه ياخد النقاط ┃"); return
+            bot.send_message(c.message.chat.id, f"✅ ┃ اتعمل الرابط ! ┃ ✅\n\n💰 ┃ فيه : {fmt(amount)} نقطة ┃\n👥 ┃ يقدر ياخد منه : {'مفتوح' if max_use==0 else str(max_use)} ┃\n\n🔗 ┃ الرابط :\n{link}"); return
         if uid == OWNER_ID and d == "admin_links_list":
             if not data["links"]: bot.send_message(c.message.chat.id, "📋 ┃ مفيش روابط ┃ 📋"); return
             txt = "📋 ┃ روابط النقاط ┃ 📋\n\n"; kb = InlineKeyboardMarkup(row_width=1)
@@ -445,7 +567,7 @@ def cb(c):
             if code in data["links"]: del data["links"][code]; save()
             bot.send_message(c.message.chat.id, f"✅ ┃ اتمسح الرابط {code} ┃ ✅", reply_markup=admin_kb()); return
 
-        # ──── المزاد ────
+        # ──── 🏷️ المزاد V2 ────
         if d == "auction_list":
             active = {k:v for k,v in data["auctions"].items() if v.get("active")}
             if not active: bot.send_message(c.message.chat.id, "🏷️ ┃ مفيش مزادات شغالة دلوقتي ┃ 🏷️\n\n👑 ┃ استنى المعلم يعمل مزاد جديد ┃"); return
@@ -453,7 +575,8 @@ def cb(c):
             for aid, a in active.items():
                 try: leader = bot.get_chat(int(a["top_bidder"])).first_name if a.get("top_bidder") else "مفيش"
                 except: leader = a.get("top_bidder","مفيش")
-                txt += f"🏷️ {a['item']}\n💰 أعلى مزايدة : {fmt(a['top_bid'])} - {leader}\n⏰ بداية : {fmt(a['start_price'])}\n━━━━━━━━━━\n"
+                left_h = int((a.get("end_time", time.time()+86400) - time.time()) // 3600)
+                txt += f"🏷️ {a['item']}\n💰 أعلى مزايدة : {fmt(a['top_bid'])} - {leader}\n👥 عدد المزايدين : {len(a.get('bids',[]))}\n⏰ فاضل : {left_h} ساعة\n━━━━━━━━━━\n"
                 kb.add(InlineKeyboardButton(f"🏷️ {a['item']} - {fmt(a['top_bid'])}", callback_data=f"auction_view_{aid}"))
             kb.add(InlineKeyboardButton("🔙 رجوع", callback_data="back_home")); bot.send_message(c.message.chat.id, txt, reply_markup=kb); return
         if d.startswith("auction_view_"):
@@ -461,19 +584,68 @@ def cb(c):
             if not a or not a.get("active"): bot.send_message(c.message.chat.id, "❌ ┃ المزاد ده اتقفل ┃ ❌"); return
             try: leader = bot.get_chat(int(a["top_bidder"])).first_name if a.get("top_bidder") else "مفيش حد زايد"
             except: leader = "مفيش"
-            bot.send_message(c.message.chat.id, f"🏷️ ┃ {a['item']} ┃ 🏷️\n\n📝 ┃ {a.get('desc','')} ┃\n\n💰 ┃ اعلى مزايدة : {fmt(a['top_bid'])} ┃\n👑 ┃ المتصدر : {leader} ┃\n💎 ┃ نقاطك : {fmt(pts(uid))} ┃\n\n💡 ┃ زود اكتر من اللي قبلك عشان تفوز ┃", reply_markup=auction_kb(aid)); return
+            # التاني
+            bids = sorted(a.get("bids",[]), key=lambda x: x["bid"], reverse=True)
+            second = "مفيش"
+            if len(bids) >= 2:
+                try: second = bot.get_chat(int(bids[1]["uid"])).first_name + f" - {fmt(bids[1]['bid'])}"
+                except: second = f"{bids[1]['uid']} - {fmt(bids[1]['bid'])}"
+            left_h = int((a.get("end_time", time.time()+86400) - time.time()) // 3600)
+            bot.send_message(c.message.chat.id, f"🏷️ ┃ {a['item']} ┃ 🏷️\n\n📝 ┃ {a.get('desc','')} ┃\n\n💰 ┃ اعلى مزايدة : {fmt(a['top_bid'])} ┃\n👑 ┃ المتصدر : {leader} ┃\n🥈 ┃ التاني : {second} ┃\n👥 ┃ عدد المزايدين : {len(bids)} ┃\n⏰ ┃ فاضل : {left_h} ساعة ┃\n💎 ┃ نقاطك : {fmt(pts(uid))} ┃\n\n💡 ┃ زايد بأي رقم - حتى 100 مليار - اكتب الرقم اللي يعجبك ┃\n🏳️ ┃ لو انسحبت التاني هياخد المزاد ┃", reply_markup=auction_kb(aid, uid)); return
+        if d.startswith("auction_history_"):
+            aid = d.replace("auction_history_",""); a = data["auctions"].get(aid)
+            if not a: return
+            bids = sorted(a.get("bids",[]), key=lambda x: x["bid"], reverse=True)
+            if not bids: bot.send_message(c.message.chat.id, "📋 ┃ لسه محدش زايد ┃"); return
+            txt = f"📋 ┃ سجل المزايدات - {a['item']} ┃ 📋\n\n"
+            for i, b in enumerate(bids[:20]):
+                try: name = bot.get_chat(int(b["uid"])).first_name
+                except: name = b["uid"]
+                medal = "🥇" if i==0 else "🥈" if i==1 else "🥉" if i==2 else f"{i+1} -"
+                txt += f"{medal} {name} : {fmt(b['bid'])}\n"
+            bot.send_message(c.message.chat.id, txt, reply_markup=auction_kb(aid, uid)); return
+        if d.startswith("withdraw_"):
+            aid = d.replace("withdraw_",""); a = data["auctions"].get(aid)
+            if not a or not a.get("active"): bot.send_message(c.message.chat.id, "❌ المزاد اتقفل"); return
+            bids = a.get("bids", [])
+            my_bids = [b for b in bids if b["uid"] == str(uid)]
+            if not my_bids: bot.send_message(c.message.chat.id, "⚠️ ┃ انت مش مزايد اصلا عشان تنسحب ┃"); return
+            # امسح مزايداتي
+            a["bids"] = [b for b in bids if b["uid"] != str(uid)]
+            # لو كنت المتصدر - التاني يبقى متصدر
+            if a.get("top_bidder") == str(uid):
+                if a["bids"]:
+                    new_top = max(a["bids"], key=lambda x: x["bid"])
+                    a["top_bid"] = new_top["bid"]; a["top_bidder"] = new_top["uid"]
+                    try: new_name = bot.get_chat(int(new_top["uid"])).first_name
+                    except: new_name = new_top["uid"]
+                    bot.send_message(c.message.chat.id, f"🏳️ ┃ انسحبت من المزاد ┃\n\n🏷️ {a['item']}\n👑 المتصدر الجديد : {new_name} - {fmt(new_top['bid'])}\n\n💡 التاني اخد مكانك تلقائي")
+                    try: bot.send_message(int(new_top["uid"]), f"🎉 ┃ بقيت المتصدر ! ┃ 🎉\n\n🏷️ {a['item']}\n👑 المتصدر انسحب وانت بقيت الاول بـ {fmt(new_top['bid'])}")
+                    except: pass
+                else:
+                    a["top_bid"] = a["start_price"]; a["top_bidder"] = None
+                    bot.send_message(c.message.chat.id, f"🏳️ ┃ انسحبت من المزاد ┃\n\n🏷️ {a['item']}\n💰 رجع للبداية : {fmt(a['start_price'])}")
+            else:
+                bot.send_message(c.message.chat.id, f"🏳️ ┃ انسحبت من المزاد ┃\n\n🏷️ {a['item']}")
+            save()
+            # عقاب خفيف للانسحاب - عشان محدش يهزر
+            add_pts(uid, -10)
+            bot.send_message(c.message.chat.id, "➖ خصمت منك 10 نقاط عقاب انسحاب")
+            return
         if d.startswith("bid_"):
             parts = d.split("_"); aid = parts[1]; inc = int(parts[2]); a = data["auctions"].get(aid)
             if not a or not a.get("active"): bot.send_message(c.message.chat.id, "❌ ┃ المزاد اتقفل ┃"); return
             new_bid = int(a["top_bid"]) + inc
-            if pts(uid) < new_bid: bot.send_message(c.message.chat.id, f"❌ ┃ نقاطك مش كفاية ┃ ❌\n💎 ┃ نقاطك : {fmt(pts(uid))} ┃\n💰 ┃ محتاج : {fmt(new_bid)} ┃"); return
+            if pts(uid) < new_bid:
+                bot.send_message(c.message.chat.id, f"❌ ┃ نقاطك مش كفاية ┃ ❌\n💎 ┃ نقاطك : {fmt(pts(uid))} ┃\n💰 ┃ محتاج : {fmt(new_bid)} ┃\n\n💡 اشحن نقاط من المتجر او من الهدية اليومية"); return
+            # سجل المزايدة - مش بنخصم دلوقتي - بنخصم لما يفوز بس
             a["top_bid"] = new_bid; a["top_bidder"] = str(uid); a["bids"] = a.get("bids", []); a["bids"].append({"uid": str(uid), "bid": new_bid, "time": time.time()}); save()
-            bot.send_message(c.message.chat.id, f"✅ ┃ زايدت ! ┃ ✅\n\n🏷️ ┃ {a['item']} ┃\n💰 ┃ مزايدتك : {fmt(new_bid)} ┃\n👑 ┃ انت المتصدر دلوقتي ┃", reply_markup=auction_kb(aid))
+            bot.send_message(c.message.chat.id, f"✅ ┃ زايدت ! ┃ ✅\n\n🏷️ ┃ {a['item']} ┃\n💰 ┃ مزايدتك : {fmt(new_bid)} ┃\n👑 ┃ انت المتصدر دلوقتي ┃\n💡 ┃ مش هنخصم منك دلوقتي - هنخصم لما تفوز بس ┃", reply_markup=auction_kb(aid, uid))
             try: bot.send_message(OWNER_ID, f"🏷️ ┃ حد زايد في المزاد ┃\n👤 {c.from_user.first_name}\n🏷️ {a['item']}\n💰 {fmt(new_bid)}")
             except: pass
             return
         if d.startswith("bid_custom_"):
-            aid = d.replace("bid_custom_",""); data["mode"][str(uid)] = f"bid_custom_{aid}"; save(); bot.send_message(c.message.chat.id, "✍️ ┃ اكتب المزايدة بتاعتك ┃\n💡 ┃ لازم تكون اكبر من اعلى مزايدة ┃"); return
+            aid = d.replace("bid_custom_",""); data["mode"][str(uid)] = f"bid_custom_{aid}"; save(); bot.send_message(c.message.chat.id, "✍️ ┃ اكتب المزايدة بتاعتك بأي رقم ┃\n\n💡 تقدر تكتب 100000000000 او 5000000000 او اي رقم\n💡 لازم تكون اكبر من اعلى مزايدة\n\nمثال: اكتب 100000000000"); return
         if uid == OWNER_ID and d == "admin_make_auction":
             data["mode"][str(uid)] = "auction_item"; save(); bot.send_message(c.message.chat.id, "🏷️ ┃ اعمل مزاد جديد ┃ 🏷️\n\n✍️ ┃ ابعت اسم الحاجة اللي هتتباع ┃"); return
         if uid == OWNER_ID and d == "admin_auction_manage":
@@ -489,7 +661,17 @@ def cb(c):
             if not a: return
             a["active"] = False; save()
             if a.get("top_bidder"):
-                winner = int(a["top_bidder"]); win_bid = int(a["top_bid"]); add_pts(winner, -win_bid)
+                winner = int(a["top_bidder"]); win_bid = int(a["top_bid"])
+                # لو الفائز مش معاه نقاط - التاني ياخد
+                if pts(winner) < win_bid:
+                    bids = sorted(a.get("bids",[]), key=lambda x: x["bid"], reverse=True)
+                    found = False
+                    for b in bids[1:]:
+                        if pts(int(b["uid"])) >= int(b["bid"]):
+                            winner = int(b["uid"]); win_bid = int(b["bid"]); found = True; break
+                    if not found:
+                        bot.send_message(c.message.chat.id, "❌ ┃ محدش معاه نقاط كفاية - المزاد اتلغى ┃", reply_markup=admin_kb()); return
+                add_pts(winner, -win_bid)
                 try: winner_name = bot.get_chat(winner).first_name
                 except: winner_name = winner
                 bot.send_message(c.message.chat.id, f"🏆 ┃ المزاد اتقفل ! ┃ 🏆\n\n🏷️ ┃ {a['item']} ┃\n👑 ┃ الفائز : {winner_name} ┃\n💰 ┃ بـ {fmt(win_bid)} نقطة ┃\n💎 ┃ نقاطه بعد الخصم : {fmt(pts(winner))} ┃", reply_markup=admin_kb())
@@ -526,7 +708,7 @@ def cb(c):
             kb = InlineKeyboardMarkup(row_width=2); kb.add(InlineKeyboardButton("✅ ايوه صفر الكل", callback_data="confirm_reset_all"), InlineKeyboardButton("❌ لا", callback_data="back_home")); bot.send_message(c.message.chat.id, f"⚠️ ┃ هتصفر نقاط الكل ؟ ┃ ⚠️\n\n🏦 ┃ اجمالي : {fmt(total_points())} ┃\n👥 ┃ الناس : {len(data['users'])} ┃", reply_markup=kb); return
         if uid == OWNER_ID and d == "confirm_reset_all": data["points"] = {}; save(); bot.send_message(c.message.chat.id, "🔥 ┃ صفرت نقاط الكل ┃ 🔥", reply_markup=admin_kb()); return
 
-        if d == "vault_menu": bot.send_message(c.message.chat.id, f"╔══════════════════════╗\n   🏦  خزينة النقاط  🏦\n╚══════════════════════╝\n\n💰  جوها نقاط كل الناس\n👥  الناس : {len(data['users'])}\n💎  اجمالي النقاط : {fmt(total_points())}\n🏆  اغنى واحد : {fmt(max(data['points'].values()) if data['points'] else 0)}\n\n🔐  مقفولة بقفل\n💡  تلميح : كلمة السر سهلة جدا 😈\n", reply_markup=vault_kb()); return
+        if d == "vault_menu": bot.send_message(c.message.chat.id, f"🏦 خزينة النقاط 🏦\n\n💰 جوها نقاط كل الناس\n👥 الناس : {len(data['users'])}\n💎 اجمالي النقاط : {fmt(total_points())}\n🏆 اغنى واحد : {fmt(max(data['points'].values()) if data['points'] else 0)}\n\n🔐 مقفولة بقفل\n💡 تلميح : كلمة السر سهلة جدا 😈\n", reply_markup=vault_kb()); return
         if d == "vault_peek": bot.send_message(c.message.chat.id, f"👀 ┃ بتبص من بره ؟ ┃ 👀\n\n🏦 ┃ الخزينة مليانة ┃\n💰 ┃ اجمالي : {fmt(total_points())} نقطة ┃\n👥 ┃ نقاط {len(data['users'])} شخص جوها ┃\n\n😈 ┃ جرب تفتحها .. لو تعرف ┃", reply_markup=vault_kb()); return
         if d == "vault_open":
             if uid == OWNER_ID: bot.send_message(c.message.chat.id, f"👑 ┃ اهلا يا معلم .. الخزينة اتفتحت ┃ 👑\n\n💰 ┃ اجمالي : {fmt(total_points())} نقطة ┃", reply_markup=vault_open_kb()); return
@@ -551,7 +733,7 @@ def cb(c):
         if d == "prison_list":
             if uid != OWNER_ID: bot.send_message(c.message.chat.id, "✅ ┃ السجن فاضي ┃ ✅"); return
             if not data["jail"]: bot.send_message(c.message.chat.id, "✅ ┃ السجن فاضي ┃ ✅"); return
-            txt = "╔══════════════════╗\n   ⛓️  سجن المعلم  ⛓️\n╚══════════════════╝\n\n"
+            txt = "⛓️ سجن المعلم ⛓️\n\n"
             for u, info in data["jail"].items():
                 try: name = bot.get_chat(int(u)).first_name
                 except: name = u
@@ -589,13 +771,13 @@ def cb(c):
                     except: pass
                 bot.send_message(c.message.chat.id,"✅ ┃ اتبعتت للكل ┃ ✅", reply_markup=admin_kb()); return
             if d == "blocked_list": bot.send_message(c.message.chat.id,"✅ مفيش حد محظور" if not data["blocked"] else "🚫 المحظورين", reply_markup=admin_kb()); return
-            if d == "stats": bot.send_message(c.message.chat.id,f"📊 ┃ احصائيات ┃ 📊\n\n👥 الناس : {len(data['users'])}\n💰 اجمالي : {fmt(total_points())}\n⛓️ المحبوسين : {len(data['jail'])}\n👀 حاولوا يفتحوا الخزينة : {data.get('vault_opens',0)}\n👑 VIP : {len(data['vip'])}\n🔗 روابط : {len(data['links'])}\n🏷️ مزادات : {len(data['auctions'])}\n🛡️ الحارس مسك : {len(data['guard_log'])} واحد\n⚠️ تحذيرات : {sum(data['warns'].values())}", reply_markup=admin_kb()); return
+            if d == "stats": bot.send_message(c.message.chat.id,f"📊 ┃ احصائيات ┃ 📊\n\n👥 الناس : {len(data['users'])}\n💰 اجمالي : {fmt(total_points())}\n⛓️ المحبوسين : {len(data['jail'])}\n👀 حاولوا يفتحوا الخزينة : {data.get('vault_opens',0)}\n👑 VIP : {len(data['vip'])}\n🔗 روابط : {len(data['links'])}\n🏷️ مزادات : {len(data['auctions'])}\n🛡️ الحارس مسك : {len(data['guard_log'])} واحد\n⚠️ تحذيرات : {sum(data['warns'].values())}\n💻 محاولات اختراق : {sum(data['hack_tries'].values())}", reply_markup=admin_kb()); return
 
         if d=="back_home":
             if uid==OWNER_ID: bot.send_message(c.message.chat.id,"👑 لوحة المعلم", reply_markup=admin_kb())
             else: bot.send_message(c.message.chat.id, WELCOME, reply_markup=user_kb(uid))
             return
-        elif d=="my_points": bot.send_message(c.message.chat.id, f"╔══════════════════╗\n   💎  نقاطك  💎\n╚══════════════════╝\n\n💎 ┃ نقطك : {fmt(pts(uid))} ┃\n🏅 ┃ رتبتك : {rank(uid)} ┃\n⚠️ ┃ تحذيراتك : {data['warns'].get(str(uid),0)} / 4 ┃\n🏦 ┃ خزينة الكل : {fmt(total_points())} ┃")
+        elif d=="my_points": bot.send_message(c.message.chat.id, f"💎 نقاطك 💎\n\n💎 نقطك : {fmt(pts(uid))}\n🏅 رتبتك : {rank(uid)}\n⚠️ تحذيراتك : {data['warns'].get(str(uid),0)} / 5\n💻 محاولات اختراقك : {data['hack_tries'].get(str(uid),0)} / 3\n🏦 خزينة الكل : {fmt(total_points())}")
         elif d=="invite": bot.send_message(c.message.chat.id,f"🎁 ┃ لينك دعوتك ┃ 🎁\n\nhttps://t.me/{bot.get_me().username}?start={uid}\n\n💎 ┃ كل واحد يدخل منك +10 ┃")
         elif d=="daily":
             today=str(date.today())
@@ -619,7 +801,7 @@ def cb(c):
             if ai == correct: add_pts(uid, 15); bot.send_message(c.message.chat.id, f"✅ ┃ صح ! +15 نقطة ┃ ✅\n💎 ┃ نقطك : {fmt(pts(uid))} ┃")
             else: bot.send_message(c.message.chat.id, f"❌ ┃ غلط ! الاجابة : {opts[correct]} ┃ ❌")
         elif d=="top":
-            s=sorted(data["points"].items(), key=lambda x: x[1], reverse=True)[:10]; txt="╔══════════════════╗\n   🏆  لوحة الشرف  🏆\n╚══════════════════╝\n\n"
+            s=sorted(data["points"].items(), key=lambda x: x[1], reverse=True)[:10]; txt="🏆 لوحة الشرف 🏆\n\n"
             for i,(u,p) in enumerate(s):
                 try: name=bot.get_chat(int(u)).first_name
                 except: name=u
@@ -659,22 +841,17 @@ def direct(m):
     txt=m.text or ""; mode=data["mode"].get(str(uid),"")
 
     # ──── 🛡️ الحارس يشتغل على اي رسالة ────
-    if uid != OWNER_ID and m.content_type == 'text' and txt and not txt.startswith("/"):
-        # لو متكتم
+    if uid != OWNER_ID and not txt.startswith("/"):
         if is_muted(uid):
             bot.send_message(m.chat.id, f"🔇 ┃ انت متكتم ┃ 🔇\n⏰ فاضلك {mute_remaining(uid)} دقيقة\n📜 {data['muted'][str(uid)]['reason']}"); return
-        # لو محبوس
         if is_jailed(uid):
             bot.send_message(m.chat.id, f"⛓️ ┃ انت محبوس ┃ ⛓️\n\n📜 {data['jail'][str(uid)]['reason']}\n⏳ فاضلك : {jail_remaining(uid)} يوم", reply_markup=prison_kb(uid)); return
-        # فحص الحارس - بس لو مش في وضع خاص زي كلمة سر الخزينة او المزايدة
         if mode not in ["vault_password","broadcast","change_off"] and not mode.startswith("bid_custom_") and not mode.startswith("admin_") and not mode.startswith("auction_") and not mode.startswith("link_"):
-            res = guard_check(uid, txt, m.chat.id)
+            res = guard_check(uid, txt, m)
             if res:
                 kind, detail = res
-                if kind == "bad_word": punish(uid, f"شتيمة: {detail}", m.chat.id, m.from_user.first_name)
-                elif kind == "link": punish(uid, "بعت لينك ممنوع", m.chat.id, m.from_user.first_name)
-                elif kind == "spam": punish(uid, "سبام - رسايل كتير ورا بعض", m.chat.id, m.from_user.first_name)
-                elif kind == "long": punish(uid, "رسالة طويلة جدا", m.chat.id, m.from_user.first_name)
+                mapping = {"bad_word": f"شتيمة: {detail}", "link": "بعت لينك ممنوع", "spam": "سبام - رسايل كتير ورا بعض", "repeat": "تكرار نفس الرسالة", "caps": "كابس لوك", "emoji": "ايموجي كتير", "mention": "منشن كتير", "long": "رسالة طويلة جدا", "sticker_spam": "استيكر سبام", "forward": "تحويل رسايل ممنوع"}
+                punish(uid, mapping.get(kind, kind), m.chat.id, m.from_user.first_name)
                 return
 
     if is_jailed(uid) and uid != OWNER_ID:
@@ -700,11 +877,11 @@ def direct(m):
                 bot.send_message(m.chat.id, f"🔗 ┃ الرابط هيكون فيه {fmt(amount)} ┃\n\n👥 ┃ كم واحد يقدر ياخد منه ؟ ┃", reply_markup=kb); return
             except: bot.send_message(m.chat.id, "⚠️ ┃ ابعت رقم صح ┃"); return
         if mode == "auction_item": data["temp_target"][str(uid)] = txt.strip(); data["mode"][str(uid)] = "auction_desc"; save(); bot.send_message(m.chat.id, "✍️ ┃ ابعت وصف الحاجة ┃"); return
-        if mode == "auction_desc": item = data["temp_target"].get(str(uid), "مزاد"); data["temp_target"][str(uid)+"_desc"] = txt.strip(); data["mode"][str(uid)] = "auction_price"; save(); bot.send_message(m.chat.id, "💰 ┃ ابعت سعر البداية ┃"); return
+        if mode == "auction_desc": item = data["temp_target"].get(str(uid), "مزاد"); data["temp_target"][str(uid)+"_desc"] = txt.strip(); data["mode"][str(uid)] = "auction_price"; save(); bot.send_message(m.chat.id, "💰 ┃ ابعت سعر البداية - تقدر تكتب 100000000000 ┃"); return
         if mode == "auction_price":
             try:
                 price = int(txt.strip()); item = data["temp_target"].get(str(uid), "مزاد"); desc = data["temp_target"].get(str(uid)+"_desc", "")
-                data["auction_id"] += 1; aid = str(data["auction_id"]); data["auctions"][aid] = {"item": item, "desc": desc, "start_price": price, "top_bid": price, "top_bidder": None, "bids": [], "active": True, "time": time.time()}; data["mode"][str(uid)] = ""; save()
+                data["auction_id"] += 1; aid = str(data["auction_id"]); data["auctions"][aid] = {"item": item, "desc": desc, "start_price": price, "top_bid": price, "top_bidder": None, "bids": [], "active": True, "time": time.time(), "end_time": time.time() + 86400}; data["mode"][str(uid)] = ""; save()
                 kb = InlineKeyboardMarkup(row_width=1); kb.add(InlineKeyboardButton("🏷️ شوف المزاد", callback_data=f"auction_view_{aid}")); bot.send_message(m.chat.id, f"✅ ┃ اتعمل المزاد ! ┃ ✅\n\n🏷️ ┃ {item} ┃\n📝 ┃ {desc} ┃\n💰 ┃ بداية : {fmt(price)} ┃", reply_markup=kb)
                 for u in data["users"]:
                     try: bot.send_message(u, f"🏷️ ┃ مزاد جديد ! ┃ 🏷️\n\n🏷️ {item}\n📝 {desc}\n💰 بداية : {fmt(price)}\n\n👑 ┃ اكتر واحد يزود هيفوز ┃", reply_markup=InlineKeyboardMarkup().add(InlineKeyboardButton("🏷️ ادخل المزاد", callback_data=f"auction_view_{aid}")))
@@ -716,10 +893,11 @@ def direct(m):
             try:
                 bid = int(txt.strip()); a = data["auctions"].get(aid)
                 if not a or not a.get("active"): bot.send_message(m.chat.id, "❌ المزاد اتقفل"); data["mode"][str(uid)]=""; save(); return
-                if bid <= int(a["top_bid"]): bot.send_message(m.chat.id, f"❌ ┃ لازم تزود اكتر من {fmt(a['top_bid'])} ┃"); return
-                if pts(uid) < bid: bot.send_message(m.chat.id, f"❌ ┃ نقاطك مش كفاية ┃\n💎 {fmt(pts(uid))}"); return
-                a["top_bid"] = bid; a["top_bidder"] = str(uid); save(); data["mode"][str(uid)]=""; save(); bot.send_message(m.chat.id, f"✅ ┃ زايدت بـ {fmt(bid)} ! ┃ ✅\n👑 ┃ انت المتصدر ┃", reply_markup=auction_kb(aid)); return
-            except: bot.send_message(m.chat.id, "⚠️ ┃ ابعت رقم صح ┃"); return
+                if bid <= int(a["top_bid"]): bot.send_message(m.chat.id, f"❌ ┃ لازم تزود اكتر من {fmt(a['top_bid'])} ┃\n💡 اكتب رقم اكبر - مثلا {fmt(int(a['top_bid'])+1000)}"); return
+                if bid > MAX_LINK_POINTS: bot.send_message(m.chat.id, f"❌ ┃ الرقم كبير اوي - اخرك {fmt(MAX_LINK_POINTS)} ┃"); return
+                if pts(uid) < bid: bot.send_message(m.chat.id, f"❌ ┃ نقاطك مش كفاية ┃\n💎 {fmt(pts(uid))}\n💰 محتاج {fmt(bid)}"); return
+                a["top_bid"] = bid; a["top_bidder"] = str(uid); a["bids"].append({"uid": str(uid), "bid": bid, "time": time.time()}); save(); data["mode"][str(uid)]=""; save(); bot.send_message(m.chat.id, f"✅ ┃ زايدت بـ {fmt(bid)} ! ┃ ✅\n👑 ┃ انت المتصدر ┃\n💡 مش هنخصم دلوقتي - هنخصم لما تفوز بس", reply_markup=auction_kb(aid, uid)); return
+            except: bot.send_message(m.chat.id, "⚠️ ┃ ابعت رقم صح - مثال 100000000000 ┃"); return
         if mode == "admin_add_id":
             try: tid = int(txt.strip()); data["temp_target"][str(uid)] = tid; data["mode"][str(uid)] = "admin_add_amount"; save()
             except: bot.send_message(m.chat.id, "⚠️ ┃ ابعت ID صح ┃"); return
@@ -800,17 +978,18 @@ def direct(m):
         try:
             bid = int(txt.strip()); a = data["auctions"].get(aid)
             if not a or not a.get("active"): bot.send_message(m.chat.id, "❌ المزاد اتقفل"); data["mode"][str(uid)]=""; save(); return
-            if bid <= int(a["top_bid"]): bot.send_message(m.chat.id, f"❌ ┃ لازم تزود اكتر من {fmt(a['top_bid'])} ┃"); return
-            if pts(uid) < bid: bot.send_message(m.chat.id, f"❌ ┃ نقاطك مش كفاية ┃\n💎 {fmt(pts(uid))}"); return
-            a["top_bid"] = bid; a["top_bidder"] = str(uid); save(); data["mode"][str(uid)]=""; save(); bot.send_message(m.chat.id, f"✅ ┃ زايدت بـ {fmt(bid)} ! ┃ ✅\n👑 ┃ انت المتصدر ┃", reply_markup=auction_kb(aid)); return
-        except: bot.send_message(m.chat.id, "⚠️ ┃ ابعت رقم صح ┃"); return
+            if bid <= int(a["top_bid"]): bot.send_message(m.chat.id, f"❌ ┃ لازم تزود اكتر من {fmt(a['top_bid'])} ┃\n💡 اكتب رقم اكبر - مثلا {fmt(int(a['top_bid'])+1000)}"); return
+            if bid > MAX_LINK_POINTS: bot.send_message(m.chat.id, f"❌ ┃ الرقم كبير اوي - اخرك {fmt(MAX_LINK_POINTS)} ┃"); return
+            if pts(uid) < bid: bot.send_message(m.chat.id, f"❌ ┃ نقاطك مش كفاية ┃\n💎 {fmt(pts(uid))}\n💰 محتاج {fmt(bid)}"); return
+            a["top_bid"] = bid; a["top_bidder"] = str(uid); a["bids"].append({"uid": str(uid), "bid": bid, "time": time.time()}); save(); data["mode"][str(uid)]=""; save(); bot.send_message(m.chat.id, f"✅ ┃ زايدت بـ {fmt(bid)} ! ┃ ✅\n👑 ┃ انت المتصدر ┃", reply_markup=auction_kb(aid, uid)); return
+        except: bot.send_message(m.chat.id, "⚠️ ┃ ابعت رقم صح - مثال 100000000000 ┃"); return
 
     if m.content_type=='text' and mode=="vault_password":
         data["mode"][str(uid)]=""; save(); data["vault_opens"] = data.get("vault_opens",0)+1; save()
         if txt.strip() == VAULT_PASSWORD:
             jail_user(uid, reason="فتح خزينة النقاط من غير إذن المعلم"); name = m.from_user.first_name
             bot.send_message(OWNER_ID, f"🚨 ┃ حرامي اتقفش ! ┃ 🚨\n\n👤 {name}\n🆔 {uid}\n\n🏦 ┃ فتح الخزينة بكلمة السر 123 ┃\n⛓️ ┃ اتحبس سنة سجن تلقائي ┃")
-            bot.send_message(m.chat.id, f"╔══════════════════════╗\n   😈  اتقفشت !  😈\n╚══════════════════════╝\n\n😂 ┃ فكرت نفسك المعلم ؟ ┃\n\n🏦 ┃ فتحت الخزينة بكلمة السر 123 ┃\n💰 ┃ الخزينة كان فيها {fmt(total_points())} نقطة ┃\n\n⛓️ ┃ اتحكم عليك بسنة سجن ┃ ⛓️\n⏳ ┃ فاضلك : 365 يوم ┃\n\n😈 ┃ المعلم عملها فيك .. مفاجأة ┃\n", reply_markup=prison_kb(uid))
+            bot.send_message(m.chat.id, f"😈 اتقفشت !\n\n🏦 فتحت الخزينة بكلمة السر 123\n💰 الخزينة كان فيها {fmt(total_points())} نقطة\n\n⛓️ اتحكم عليك بسنة سجن\n⏳ فاضلك : 365 يوم\n\n😈 المعلم عملها فيك .. مفاجأة\n", reply_markup=prison_kb(uid))
             data["vault_logs"].append({"uid": uid, "name": name, "time": time.time()}); save(); return
         else: bot.send_message(m.chat.id, f"❌ ┃ كلمة السر غلط ┃ ❌\n\n🔐 ┃ حاول تاني ┃", reply_markup=vault_kb()); return
 
@@ -839,7 +1018,7 @@ def direct(m):
     kb=InlineKeyboardMarkup(row_width=2); kb.add(InlineKeyboardButton("🚫 ┃ بلوك ┃", callback_data=f"block_{uid}"), InlineKeyboardButton("✅ ┃ فك بلوك ┃", callback_data=f"unblock_{uid}"))
     bot.send_message(OWNER_ID,"👆 ┃ رسالته ┃", reply_markup=kb); bot.send_message(m.chat.id,"✅ ┃ وصلت للمعلم 👑 ┃ ✅")
 
-print("👑 بوت المعلم - الوحش + الحارس")
+print("👑 بوت المعلم V3 - الحارس المجنون + مزاد حقيقي")
 try: bot.remove_webhook(); time.sleep(1)
 except: pass
 bot.infinity_polling(skip_pending=True, timeout=20)
