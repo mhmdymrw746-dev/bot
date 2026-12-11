@@ -368,7 +368,7 @@ def download_video(raw, chat_id, only_audio=False):
     except Exception as e:
         print(e); bot.send_message(chat_id, f"⚠️ مش قدرت انزله\n\n🔗 {decoded}"); return False
 def make_link_code(): return ''.join(random.choices(string.ascii_letters + string.digits, k=8))
-    @bot.message_handler(commands=['start','panel'])
+@bot.message_handler(commands=['start','panel'])
 def cmds(m):
     uid = m.from_user.id; txt = m.text or ""
     bodyguard_status()
