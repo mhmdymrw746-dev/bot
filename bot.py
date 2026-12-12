@@ -1044,11 +1044,13 @@ def webhook():
     return jsonify({"ok": True})
 
 @flask_app.route("/set_webhook")
+@flask_app.route("/set_webhook")
 def set_webhook():
     import requests
-    url = f"https://api.telegram.org/bot{BOT_TOKEN}/setWebhook?url={request.host_url}webhook"
-    return requests.get(url).text
-
+    WEBHOOK_URL = "https://bot-rj2o.onrender.com/webhook"
+    requests.get(f"https://api.telegram.org/bot{BOT_TOKEN}/deleteWebhook?drop_pending_updates=true")
+    r = requests.get(f"https://api.telegram.org/bot{BOT_TOKEN}/setWebhook?url={WEBHOOK_URL}")
+    return r.text
 @flask_app.route("/health")
 def health():
     cur.execute("SELECT COUNT(*) FROM users")
