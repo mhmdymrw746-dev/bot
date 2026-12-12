@@ -1070,7 +1070,7 @@ def stats():
 import threading
 
 def run_bot():
-       async def _main():
+    async def _main():
         await telegram_app.initialize()
         await telegram_app.start()
         await telegram_app.updater.start_polling(drop_pending_updates=True)
