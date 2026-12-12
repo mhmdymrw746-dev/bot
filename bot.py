@@ -1,6 +1,7 @@
-# bot.py - Egypt Net Bot - النهائي
+# bot.py - Egypt Net Bot - AUTO SYSTEM V2
 # OWNER: @adi_amr - 8188263997
 # CHANNEL: https://t.me/yuoe80
+# النظام اوتوماتيك - مفيش مديرين - السيستم بيدير كل حاجة
 
 import asyncio, time, sqlite3, random, os, threading
 from datetime import datetime
@@ -12,56 +13,50 @@ TOKEN = os.getenv("BOT_TOKEN", "")
 OWNER_ID = 8188263997
 OWNER_TAG = "@adi_amr"
 CHANNEL = "https://t.me/yuoe80"
-ADMIN_NUMBER = "01118093542"
+VODAFONE_CASH = "01118093542"
 
-# ============ Flask ============
+# ================= Flask =================
 flask_app = Flask(__name__)
-
 @flask_app.route("/")
-def home():
-    return "Bot is Running - @adi_amr - Egypt Net ✅"
-
+def home(): return "Bot is Running - AUTO SYSTEM - @adi_amr ✅"
 @flask_app.route("/health")
-def health():
-    return "OK"
-
+def health(): return "OK"
 def run_flask():
     port = int(os.environ.get("PORT", 10000))
     flask_app.run(host="0.0.0.0", port=port)
 
-# ============ DB ============
+# ================= DB =================
 def db():
     con = sqlite3.connect("bot.db", check_same_thread=False)
+    con.execute("PRAGMA journal_mode=WAL")
     con.execute("""CREATE TABLE IF NOT EXISTS users (
-        id INTEGER PRIMARY KEY, name TEXT, username TEXT, phone TEXT,
+        id INTEGER PRIMARY KEY, name TEXT, username TEXT,
         giga REAL DEFAULT 0, balance REAL DEFAULT 0,
         total_used REAL DEFAULT 0, points INTEGER DEFAULT 0,
-        penalty REAL DEFAULT 0, warn INTEGER DEFAULT 0, banned INTEGER DEFAULT 0,
+        penalty REAL DEFAULT 0, warn INTEGER DEFAULT 0,
+        banned_until REAL DEFAULT 0,
         last_daily TEXT, created TEXT, last_active REAL)""")
     con.execute("""CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)""")
-    con.execute("""CREATE TABLE IF NOT EXISTS managers (user_id INTEGER PRIMARY KEY, section TEXT, name TEXT)""")
     con.execute("""CREATE TABLE IF NOT EXISTS sessions (user_id INTEGER PRIMARY KEY, type TEXT, name TEXT, start REAL, last_tick REAL, giga_start REAL)""")
     con.execute("""CREATE TABLE IF NOT EXISTS logs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, action TEXT, giga REAL, seconds INTEGER, time REAL, detail TEXT)""")
     con.execute("""CREATE TABLE IF NOT EXISTS fraud (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, reason TEXT, time REAL, amount REAL)""")
-    con.execute("""CREATE TABLE IF NOT EXISTS charges (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, amount REAL, giga REAL, status TEXT, time REAL)""")
-    con.execute("""CREATE TABLE IF NOT EXISTS line_orders (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, text TEXT, status TEXT, time REAL)""")
+    con.execute("""CREATE TABLE IF NOT EXISTS pending (user_id INTEGER PRIMARY KEY, money REAL, giga REAL, code TEXT, time REAL)""")
+    con.execute("""CREATE TABLE IF NOT EXISTS line_orders (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, text TEXT, status TEXT, time REAL, order_no TEXT)""")
     con.execute("""CREATE TABLE IF NOT EXISTS referrals (id INTEGER PRIMARY KEY AUTOINCREMENT, from_id INTEGER, to_id INTEGER, time REAL)""")
     con.execute("INSERT OR IGNORE INTO settings VALUES ('giga_price','3')")
     con.execute("INSERT OR IGNORE INTO settings VALUES ('movie_per_sec','0.00028')")
     con.execute("INSERT OR IGNORE INTO settings VALUES ('game_per_sec','0.00015')")
-    con.execute("INSERT OR IGNORE INTO settings VALUES ('browse_per_sec','0.00005')")
     con.commit()
     return con
 
 def get_setting(k, default):
     con=db(); r=con.execute("SELECT value FROM settings WHERE key=?", (k,)).fetchone(); con.close()
     return float(r[0]) if r else default
-
 def get_price(): return get_setting('giga_price', 3.0)
 def get_rate(kind):
     if kind=='movie': return get_setting('movie_per_sec', 0.00028)
     if kind=='game': return get_setting('game_per_sec', 0.00015)
-    return get_setting('browse_per_sec', 0.00005)
+    return 0.00005
 
 def get_user(uid, name="", username=""):
     con=db()
@@ -74,16 +69,14 @@ def get_user(uid, name="", username=""):
         con.execute("UPDATE users SET name=?, username=?, last_active=? WHERE id=?", (name or u[1], username or u[2], time.time(), uid)); con.commit()
     con.close(); return u
 
+def is_banned(u):
+    return u[9] > time.time() if len(u) > 9 else False
+
 def add_log(uid, action, giga, sec, detail=""):
     con=db(); con.execute("INSERT INTO logs VALUES (NULL,?,?,?,?,?,?)", (uid, action, giga, sec, time.time(), detail)); con.commit(); con.close()
-
-def is_manager(uid):
-    con=db(); r=con.execute("SELECT section FROM managers WHERE user_id=?", (uid,)).fetchone(); con.close()
-    return r[0] if r else None
-
 def is_owner(uid): return uid==OWNER_ID
 
-# ============ افلام yuoe80 ============
+# ================= افلام =================
 MOVIES = [
     ("ولاد رزق 3 - القاضية", "اكشن", 2.0, "https://t.me/yuoe80/1"),
     ("الحشاشين", "تاريخي", 2.5, "https://t.me/yuoe80/2"),
@@ -126,33 +119,28 @@ MOVIES = [
     ("1000 حمدلله ع السلامة", "كوميدي", 1.8, "https://t.me/yuoe80/39"),
     ("تحت الوصاية", "دراما", 2.0, "https://t.me/yuoe80/40"),
 ]
-
 GAMES = [
-    ("ببجي موبايل", "1 جيجا / ساعة"),
-    ("فري فاير", "0.7 جيجا / ساعة"),
-    ("فيفا موبايل", "0.8 جيجا / ساعة"),
-    ("ماين كرافت", "0.5 جيجا / ساعة"),
-    ("اسفلت 9", "1 جيجا / ساعة"),
-    ("شطرنج", "0.2 جيجا / ساعة"),
-    ("كاندي كراش", "0.2 جيجا / ساعة"),
-    ("كلاش رويال", "0.4 جيجا / ساعة"),
-    ("روبلوكس", "0.7 جيجا / ساعة"),
-    ("كول اوف ديوتي", "1.2 جيجا / ساعة"),
+    ("ببجي موبايل", "1 جيجا / ساعة"), ("فري فاير", "0.7 جيجا / ساعة"),
+    ("فيفا موبايل", "0.8 جيجا / ساعة"), ("ماين كرافت", "0.5 جيجا / ساعة"),
+    ("اسفلت 9", "1 جيجا / ساعة"), ("شطرنج", "0.2 جيجا / ساعة"),
+    ("كاندي كراش", "0.2 جيجا / ساعة"), ("كلاش رويال", "0.4 جيجا / ساعة"),
+    ("روبلوكس", "0.7 جيجا / ساعة"), ("كول اوف ديوتي", "1.2 جيجا / ساعة"),
 ]
 
-# ============ القوايم ============
+# ================= قوايم =================
 def main_kb(uid):
     price=get_price(); u=get_user(uid)
-    top = f"💰 رصيد: {u[5]:.0f} ج | 🌐 جيجا: {u[4]:.2f} | الجيجا: {price} ج"
-    if u[8]>0: top += f"\n⚠️ عليك عقوبة: {u[8]:.0f} جيجا هتتخصم من اول شحنة"
+    # u: 0 id,1 name,2 username,3 giga,4 balance,5 total,6 points,7 penalty,8 warn,9 banned_until
+    top = f"💰 رصيد: {u[4]:.0f} ج | 🌐 جيجا: {u[3]:.2f} | الجيجا: {price} ج"
+    if u[7]>0: top += f"\n⚠️ عليك عقوبة: {u[7]:.0f} جيجا - هيتخصم 50% بس من الشحنة الجاية"
     return InlineKeyboardMarkup([
         [InlineKeyboardButton(top, callback_data="none")],
         [InlineKeyboardButton("🌐 شحن نت", callback_data="net"), InlineKeyboardButton("📞 خطوط", callback_data="lines")],
         [InlineKeyboardButton("🎬 افلام - 40 فيلم", callback_data="movies_0"), InlineKeyboardButton("🎮 العاب", callback_data="games")],
-        [InlineKeyboardButton("⚡ شحن رصيد", callback_data="charge"), InlineKeyboardButton("📊 استهلاكي بالثانية", callback_data="myuse")],
-        [InlineKeyboardButton("🎁 هدية يومية", callback_data="daily"), InlineKeyboardButton("👥 دعوة صاحبك +2 جيجا", callback_data="invite")],
+        [InlineKeyboardButton("⚡ شحن رصيد", callback_data="charge"), InlineKeyboardButton("📊 استهلاكي", callback_data="myuse")],
+        [InlineKeyboardButton("🎁 هدية يومية", callback_data="daily"), InlineKeyboardButton("👥 دعوة +2 جيجا", callback_data="invite")],
         [InlineKeyboardButton("🎁 عروضي", callback_data="offers"), InlineKeyboardButton("🆘 دعم", callback_data="support")],
-        [InlineKeyboardButton("📢 قناتنا", url=CHANNEL), InlineKeyboardButton("👑 لوحة المدير", callback_data="manager_panel")],
+        [InlineKeyboardButton("📢 قناتنا", url=CHANNEL)],
     ])
 
 def movies_kb(page):
@@ -167,7 +155,7 @@ def movies_kb(page):
     kb.append([InlineKeyboardButton("🔙 رجوع", callback_data="back")])
     return InlineKeyboardMarkup(kb)
 
-# ============ استهلاك بالثانية ============
+# ================= استهلاك بالثانية - شغال صح =================
 async def consumption_loop(app):
     while True:
         await asyncio.sleep(1)
@@ -176,39 +164,34 @@ async def consumption_loop(app):
             uid, typ, name, start, last, g_start = s
             now=time.time(); sec=now-last
             if sec<=0: continue
-            rate=get_rate(typ); used=sec*rate
+            used=sec*get_rate(typ)
             con=db(); u=con.execute("SELECT giga, total_used, points FROM users WHERE id=?", (uid,)).fetchone()
             if not u:
                 con.execute("DELETE FROM sessions WHERE user_id=?", (uid,)); con.commit(); con.close(); continue
-            new_giga=max(0, u[0]-used)
-            new_total=u[1]+used; new_points=u[2]; bonus=0
+            new_giga=max(0, u[0]-used); new_total=u[1]+used; new_points=u[2]; bonus=False
             if int(new_total//10) > int(u[1]//10):
-                bonus=1; new_giga+=1; new_points+=10
+                bonus=True; new_giga+=1; new_points+=10
             con.execute("UPDATE users SET giga=?, total_used=?, points=? WHERE id=?", (new_giga, new_total, new_points, uid))
             con.execute("UPDATE sessions SET last_tick=? WHERE user_id=?", (now, uid))
             con.commit(); con.close()
-            if bonus>0:
+            if bonus:
                 try: await app.bot.send_message(uid, "🎁 مبروك! استهلكت 10 جيجا وخدت 1 جيجا هدية")
                 except: pass
             if new_giga<=0:
                 con=db(); con.execute("DELETE FROM sessions WHERE user_id=?", (uid,)); con.commit(); con.close()
                 try: await app.bot.send_message(uid, "⛔ الجيجا خلصت! الجلسة وقفت.\nاشحن عشان تكمل 👇", reply_markup=main_kb(uid))
                 except: pass
-            elif new_giga<=1 and int(now-start)%300==0:
-                try: await app.bot.send_message(uid, f"⚠️ فاضل {new_giga:.2f} جيجا بس! الحق اشحن عشان الفيلم ميقطعش")
-                except: pass
 
-# ============ مكافحة الغش ============
+# ================= غش + عقاب متصلح =================
 def check_fraud(uid, action):
     con=db(); now=time.time()
-    c=con.execute("SELECT COUNT(*) FROM logs WHERE user_id=? AND time>? AND action=?", (uid, now-60, action)).fetchone()[0]
-    sess=con.execute("SELECT COUNT(*) FROM sessions WHERE user_id=?", (uid,)).fetchone()[0]
+    # عد كل الاكشنز مش اكشن واحد بس - ده كان الغلط القديم
+    c=con.execute("SELECT COUNT(*) FROM logs WHERE user_id=? AND time>?", (uid, now-60)).fetchone()[0]
     u=con.execute("SELECT giga FROM users WHERE id=?", (uid,)).fetchone()
     con.close()
     reasons=[]
-    if c>10: reasons.append(f"طلبات كتير: {c} طلب في دقيقة")
-    if sess>1: reasons.append("فاتح جلستين مع بعض")
-    if u and u[0]<=0 and action.startswith("watch"): reasons.append("محاولة تشغيل بدون جيجا")
+    if c>20: reasons.append(f"سبام: {c} طلب في دقيقة")
+    if u and u[0]<=0 and action.startswith("watch"): reasons.append("تشغيل بدون جيجا")
     if action=="free_try": reasons.append("محاولة نت مجاني")
     return reasons
 
@@ -218,30 +201,41 @@ async def punish(uid, reasons, context):
     for r in reasons: con.execute("INSERT INTO fraud VALUES (NULL,?,?,?,?)", (uid, r, time.time(), 5))
     con.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
     con.commit()
-    u=con.execute("SELECT warn, penalty FROM users WHERE id=?", (uid,)).fetchone(); con.close()
+    u=con.execute("SELECT warn FROM users WHERE id=?", (uid,)).fetchone(); con.close()
     if u[0]>=3:
-        con=db(); con.execute("UPDATE users SET banned=1 WHERE id=?", (uid,)); con.commit(); con.close()
-        try: await context.bot.send_message(uid, "🚫 اتحظرت 24 ساعة بسبب محاولات غش متكررة\nكلم الدعم لو شايف ده غلط")
+        # حظر بتاريخ مش بـ sleep - عشان لو البوت رستر الحظر ميرحش
+        con=db(); con.execute("UPDATE users SET banned_until=? WHERE id=?", (time.time()+86400, uid)); con.commit(); con.close()
+        try: await context.bot.send_message(uid, "🚫 اتحظرت 24 ساعة بسبب محاولات غش متكررة")
         except: pass
-        async def unban():
-            await asyncio.sleep(86400)
-            con=db(); con.execute("UPDATE users SET banned=0, warn=0 WHERE id=?", (uid,)); con.commit(); con.close()
-        asyncio.create_task(unban())
         return
-    try: await context.bot.send_message(uid, f"⚠️ تم رصد محاولة تلاعب!\nالسبب: {', '.join(reasons)}\n\n📌 العقوبة:\n- انذار {u[0]}/3\n- هيتخصم 5 جيجا من اول شحنة جاية ليك\n- العقوبة متسجلة ومش هتتشال")
+    try: await context.bot.send_message(uid, f"⚠️ تم رصد محاولة تلاعب!\nالسبب: {', '.join(reasons)}\n📌 انذار {u[0]}/3 - هيتخصم 5 جيجا من الشحن الجاي (بحد اقصى 50%)")
     except: pass
-    try: await context.bot.send_message(OWNER_ID, f"🚨 غشاش اتمسك!\nID: {uid}\nالسبب: {reasons}\nالعقوبة: خصم 5 جيجا من الشحن الجاي")
+    try: await context.bot.send_message(OWNER_ID, f"🚨 غشاش اتمسك!\nID: {uid}\nالسبب: {reasons}")
     except: pass
 
-async def apply_charge(uid, giga_want, money):
+# ================= الشحن الاوتوماتيك - قلب السيستم =================
+async def apply_charge_auto(uid, giga_want, money, context, code=""):
+    """السيستم بيشحن لوحده - العقوبة 50% بس مش كل الشحنة"""
     con=db(); u=con.execute("SELECT penalty FROM users WHERE id=?", (uid,)).fetchone()
     penalty=u[0] if u else 0
-    real_add=max(0, giga_want-penalty); taken=giga_want-real_add
+    # متصلح: اخرك تخصم نص الشحنة بس
+    max_deduct = giga_want * 0.5
+    taken = min(penalty, max_deduct)
+    real_add = giga_want - taken
     con.execute("UPDATE users SET giga=giga+?, balance=balance+?, penalty=penalty-? WHERE id=?", (real_add, money, taken, uid))
     con.commit(); con.close()
+    add_log(uid, f"auto_charge_{int(money)}", real_add, 0, f"كود {code} - طلب {giga_want} وصل {real_add} خصم {taken}")
+    # فاتورة للاونر للمراجعة بس - مش مستني موافقته
+    try: await context.bot.send_message(OWNER_ID, f"🧾 فاتورة اوتوماتيك\nيوزر: {uid}\nشحن: {giga_want:.0f} جيجا بـ {money:.0f}ج\nوصله: {real_add:.0f} - خصم عقوبة: {taken:.0f}\nكود: {code}")
+    except: pass
     return real_add, taken
 
-# ============ ستارت ============
+async def create_pending(uid, money, giga, context):
+    code = f"EG{uid%10000:04d}{random.randint(10,99)}"
+    con=db(); con.execute("INSERT OR REPLACE INTO pending VALUES (?,?,?,?,?)", (uid, money, giga, code, time.time())); con.commit(); con.close()
+    return code
+
+# ================= ستارت =================
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid=update.effective_user.id
     if context.args:
@@ -249,7 +243,9 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             refer_by=int(context.args[0])
             if refer_by!=uid:
                 con=db()
-                if not con.execute("SELECT id FROM referrals WHERE from_id=? AND to_id=?", (refer_by, uid)).fetchone():
+                # متصلح: لازم اللي دعاك يكون موجود فعلا
+                exists = con.execute("SELECT id FROM users WHERE id=?", (refer_by,)).fetchone()
+                if exists and not con.execute("SELECT id FROM referrals WHERE from_id=? AND to_id=?", (refer_by, uid)).fetchone():
                     con.execute("INSERT INTO referrals VALUES (NULL,?,?,?)", (refer_by, uid, time.time()))
                     con.execute("UPDATE users SET giga=giga+2 WHERE id=?", (refer_by,))
                     con.execute("UPDATE users SET giga=giga+2 WHERE id=?", (uid,))
@@ -257,99 +253,112 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 con.close()
         except: pass
     u=get_user(uid, update.effective_user.first_name, update.effective_user.username or "")
-    if u[10]==1:
-        await update.message.reply_text("🚫 انت محظور مؤقتا، كلم الدعم"); return
+    if is_banned(u):
+        await update.message.reply_text("🚫 انت محظور مؤقتا، حاول بعد 24 ساعة"); return
     price=get_price()
     await update.message.reply_text(
         f"👋 اهلا بيك يا {update.effective_user.first_name}\n\n"
-        f"🌐 Egypt Net - اسرع نت\n"
+        f"🌐 Egypt Net - نظام اوتوماتيك بالكامل\n"
         f"💰 الجيجا بـ {price} ج\n"
         f"🎬 40 فيلم | 🎮 10 العاب | 📞 خطوط\n"
-        f"⏱️ كل حاجة محسوبة بالثانية وقدامك\n"
+        f"⚡ الشحن والخطوط بتتقبل لوحدها فورا - مش بتستنى حد\n"
         f"🎁 ليك 2 جيجا لو جبت صاحبك\n"
         f"👑 الاونر: {OWNER_TAG}\n"
         f"📢 قناتنا: {CHANNEL}\n\nاختار من تحت 👇",
         reply_markup=main_kb(uid))
 
-# ============ كول باك ============
+# ================= كول باك =================
 async def handle_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q=update.callback_query; await q.answer(); uid=q.from_user.id; data=q.data
     u=get_user(uid)
-    if u[10]==1:
+    if is_banned(u):
         await q.edit_message_text("🚫 انت محظور مؤقتا"); return
-    if data.startswith("watch_") or data.startswith("play_") or data.startswith("buy_net_"):
+    if data.startswith("watch_") or data.startswith("play_"):
         reasons=check_fraud(uid, data)
         if reasons:
             await punish(uid, reasons, context); return
-
     if data=="none": return
     if data=="back":
         await q.edit_message_text("👋 القايمة الرئيسية", reply_markup=main_kb(uid)); return
-    if data=="manager_panel":
-        sec=is_manager(uid)
-        if is_owner(uid):
-            await q.edit_message_text("👑 لوحة الاونر @adi_amr\n\nاوامرك:\nغلي 4 - تغيير السعر\nمدير خطوط [ايدي]\nمدير شحن [ايدي]\nمدير افلام [ايدي]\nمدير دعم [ايدي]\nاشحن [ايدي] [جيجا]\nفك [ايدي]\nحظر [ايدي]\nتقرير\n\nكل الطلبات بتروح للمديرين لوحدهم", reply_markup=main_kb(uid))
-        elif sec:
-            await q.edit_message_text(f"👑 انت مدير قسم {sec}\nالطلبات بتوصلك لوحدك، اقبلها بـ قبول / رفض", reply_markup=main_kb(uid))
-        else:
-            await q.edit_message_text("❌ انت مش مدير", reply_markup=main_kb(uid))
-        return
+
+    # ---------- شحن نت - اوتوماتيك ----------
     if data=="net":
         price=get_price()
         kb=InlineKeyboardMarkup([
-            [InlineKeyboardButton(f"🔥 33 جيجا - {int(33*price)} ج", callback_data="buy_net_100_33")],
-            [InlineKeyboardButton(f"⚡ 66 جيجا - {int(66*price)} ج", callback_data="buy_net_200_66")],
-            [InlineKeyboardButton(f"👑 100 جيجا - {int(100*price)} ج", callback_data="buy_net_300_100")],
-            [InlineKeyboardButton(f"💎 220 جيجا - {int(200*price)} ج + 20 هدية", callback_data="buy_net_600_220")],
-            [InlineKeyboardButton(f"🌙 50 جيجا - {int(50*price)} ج عرض الليل", callback_data="buy_net_150_50")],
-            [InlineKeyboardButton(f"🎁 110 جيجا - {int(100*price)} ج + 10 لصاحبك", callback_data="buy_net_300_110")],
-            [InlineKeyboardButton(f"📞 خط + 100 جيجا - {int(100*price)} ج", callback_data="buy_net_300_100_line")],
-            [InlineKeyboardButton(f"⚡ 10 جيجا - {int(10*price)} ج تجربة", callback_data="buy_net_30_10")],
+            [InlineKeyboardButton(f"🔥 33 جيجا - {int(33*price)} ج", callback_data="select_100_33")],
+            [InlineKeyboardButton(f"⚡ 66 جيجا - {int(66*price)} ج", callback_data="select_200_66")],
+            [InlineKeyboardButton(f"👑 100 جيجا - {int(100*price)} ج", callback_data="select_300_100")],
+            [InlineKeyboardButton(f"💎 220 جيجا - {int(200*price)} ج + 20 هدية", callback_data="select_600_220")],
+            [InlineKeyboardButton(f"🌙 50 جيجا - {int(50*price)} ج عرض الليل", callback_data="select_150_50")],
+            [InlineKeyboardButton(f"⚡ 10 جيجا - {int(10*price)} ج تجربة", callback_data="select_30_10")],
             [InlineKeyboardButton("🔙 رجوع", callback_data="back")],
         ])
-        await q.edit_message_text(f"🌐 شحن نت\nسعر الجيجا: {price} ج\nرصيدك: {u[4]:.2f} جيجا | عقوبة عليك: {u[8]:.0f} جيجا هتتخصم من اول شحنة", reply_markup=kb); return
-    if data.startswith("buy_net_"):
-        parts=data.split("_")
-        try: money=float(parts[2]); giga=float(parts[3])
-        except: money=100; giga=33
-        real_add, taken = await apply_charge(uid, giga, money)
-        add_log(uid, f"buy_net_{int(money)}", real_add, 0, f"طلب {giga} وصل {real_add} خصم {taken}")
-        msg=f"✅ تم الشحن!\nطلبت: {giga:.0f} جيجا\n"
-        if taken>0: msg+=f"⚠️ اتخصم {taken:.0f} جيجا عقوبة غش قديمة\nوصلك فعلا: {real_add:.0f} جيجا\n"
+        await q.edit_message_text(f"🌐 شحن نت - اوتوماتيك ⚡\nسعر الجيجا: {price} ج\nرصيدك: {u[3]:.2f} جيجا\nعقوبة عليك: {u[7]:.0f} جيجا (هيتخصم 50% بس)", reply_markup=kb); return
+
+    if data.startswith("select_"):
+        _, money_s, giga_s = data.split("_"); money=float(money_s); giga=float(giga_s)
+        code = await create_pending(uid, money, giga, context)
+        await q.edit_message_text(
+            f"🧾 طلب شحن اوتوماتيك\n\n"
+            f"الباقة: {giga:.0f} جيجا\n"
+            f"المبلغ: {money:.0f} ج\n"
+            f"كود التحويل: `{code}`\n\n"
+            f"1️⃣ حول {money:.0f}ج على فودافون كاش:\n`{VODAFONE_CASH}`\n"
+            f"2️⃣ اكتب في تعليق التحويل الكود: `{code}`\n"
+            f"3️⃣ دوس انا حولت تحت\n\n"
+            f"⚡ السيستم هيشحنلك فورا اول ما تدوس، مش هتستنى حد",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("✅ انا حولت - اشحنلي دلوقتي", callback_data=f"confirm_pay_{code}")],
+                [InlineKeyboardButton("📸 هبعت سكرين شوت", callback_data="charge")],
+                [InlineKeyboardButton("🔙 رجوع", callback_data="back")],
+            ]), parse_mode="Markdown"); return
+
+    if data.startswith("confirm_pay_"):
+        code = data.replace("confirm_pay_", "")
+        con=db(); p=con.execute("SELECT money, giga FROM pending WHERE user_id=? AND code=?", (uid, code)).fetchone(); con.close()
+        if not p:
+            await q.edit_message_text("❌ مفيش طلب معلق بالكود ده، اختار الباقة تاني", reply_markup=main_kb(uid)); return
+        money, giga = p
+        real_add, taken = await apply_charge_auto(uid, giga, money, context, code)
+        con=db(); con.execute("DELETE FROM pending WHERE user_id=?", (uid,)); con.commit(); con.close()
+        msg=f"✅ تم الشحن اوتوماتيك! ⚡\nطلبت: {giga:.0f} جيجا\n"
+        if taken>0: msg+=f"⚠️ اتخصم {taken:.0f} جيجا عقوبة (50% بس)\nوصلك: {real_add:.0f} جيجا\n"
         else: msg+=f"وصلك: {real_add:.0f} جيجا\n"
-        msg+=f"رصيدك دلوقتي: {get_user(uid)[4]:.2f} جيجا"
+        msg+=f"رصيدك دلوقتي: {get_user(uid)[3]:.2f} جيجا\n\nاحتفظ بالكود {code} لو حصل اي مشكلة"
         await q.edit_message_text(msg, reply_markup=main_kb(uid)); return
+
+    # ---------- افلام / العاب ----------
     if data.startswith("movies_"):
-        page=int(data.split("_")[1]); await q.edit_message_text("🎬 اختار فيلم - الاستهلاك مكتوب ومحسوب بالثانية:\nلو وقفت الفيلم، الاستهلاك بيقف", reply_markup=movies_kb(page)); return
+        page=int(data.split("_")[1]); await q.edit_message_text("🎬 اختار فيلم - الاستهلاك بالثانية:\nلو وقفت الفيلم، الاستهلاك بيقف", reply_markup=movies_kb(page)); return
     if data.startswith("watch_"):
         idx=int(data.split("_")[1]); m=MOVIES[idx]
-        if u[4]<0.5:
+        if u[3]<0.5:
             await q.edit_message_text("⛔ جيجتك اقل من 0.5، اشحن الاول", reply_markup=main_kb(uid)); return
-        con=db(); con.execute("INSERT OR REPLACE INTO sessions VALUES (?,?,?,?,?,?)", (uid, "movie", m[0], time.time(), time.time(), u[4])); con.commit(); con.close()
+        con=db(); con.execute("INSERT OR REPLACE INTO sessions VALUES (?,?,?,?,?,?)", (uid, "movie", m[0], time.time(), time.time(), u[3])); con.commit(); con.close()
         add_log(uid, f"watch_{m[0]}", 0, 0)
-        await q.edit_message_text(f"▶️ شغلت:\n🎬 {m[0]}\n📂 {m[1]} | ~{m[2]} جيجا للفيلم كامل\n⏱️ العداد شغال بالثانية...\nكل ثانية = 0.00028 جيجا\nدوس ايقاف لما تخلص عشان توفر", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⏹️ ايقاف وحفظ الجيجا", callback_data="stop")],[InlineKeyboardButton("📺 افتح الفيلم", url=m[3])]])); return
+        await q.edit_message_text(f"▶️ شغلت:\n🎬 {m[0]}\n📂 {m[1]} | ~{m[2]} جيجا للفيلم كامل\n⏱️ العداد شغال بالثانية...", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⏹️ ايقاف وحفظ الجيجا", callback_data="stop")],[InlineKeyboardButton("📺 افتح الفيلم", url=m[3])]])); return
     if data=="games":
         kb=[[InlineKeyboardButton(f"{n} - {r}", callback_data=f"play_{i}")] for i,(n,r) in enumerate(GAMES)]
         kb.append([InlineKeyboardButton("🔙 رجوع", callback_data="back")])
         await q.edit_message_text("🎮 اختار اللعبة - الاستهلاك بالثانية:", reply_markup=InlineKeyboardMarkup(kb)); return
     if data.startswith("play_"):
         idx=int(data.split("_")[1]); name=GAMES[idx][0]
-        con=db(); con.execute("INSERT OR REPLACE INTO sessions VALUES (?,?,?,?,?,?)", (uid, "game", name, time.time(), time.time(), u[4])); con.commit(); con.close()
+        con=db(); con.execute("INSERT OR REPLACE INTO sessions VALUES (?,?,?,?,?,?)", (uid, "game", name, time.time(), time.time(), u[3])); con.commit(); con.close()
         await q.edit_message_text(f"🎮 بتلعب: {name}\n⏱️ العداد شغال بالثانية...", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⏹️ ايقاف", callback_data="stop")]])); return
     if data=="stop":
         con=db(); s=con.execute("SELECT * FROM sessions WHERE user_id=?", (uid,)).fetchone()
         if s:
-            used=s[5]-get_user(uid)[4]
+            used=s[5]-get_user(uid)[3]
             con.execute("DELETE FROM sessions WHERE user_id=?", (uid,)); con.commit()
             add_log(uid, f"stop_{s[2]}", max(0,used), int(time.time()-s[3]))
-            await q.edit_message_text(f"⏹️ وقفت!\nشغلت: {int((time.time()-s[3])//60)} دقيقة\nاستهلكت: {max(0,used):.3f} جيجا\nفاضل: {get_user(uid)[4]:.2f} جيجا", reply_markup=main_kb(uid))
+            await q.edit_message_text(f"⏹️ وقفت!\nشغلت: {int((time.time()-s[3])//60)} دقيقة\nاستهلكت: {max(0,used):.3f} جيجا\nفاضل: {get_user(uid)[3]:.2f} جيجا", reply_markup=main_kb(uid))
         else: await q.edit_message_text("مفيش حاجة شغالة", reply_markup=main_kb(uid))
         con.close(); return
     if data=="myuse":
         con=db(); rows=con.execute("SELECT action, giga, seconds FROM logs WHERE user_id=? ORDER BY id DESC LIMIT 15", (uid,)).fetchall(); con.close()
-        txt="📊 استهلاكك بالتفصيل:\n\n"
+        txt="📊 استهلاكك:\n\n"
         for a,g,s in rows: txt+=f"• {a} - {g:.3f} جيجا - {s} ث\n"
-        txt+=f"\nاجمالي: {u[6]:.2f} جيجا\nنقاط: {u[7]}\nعقوبات: {u[8]:.0f} جيجا\nانذارات: {u[9]}/3"
+        txt+=f"\nاجمالي: {u[5]:.2f} جيجا\nنقاط: {u[6]}\nعقوبات: {u[7]:.0f} جيجا\nانذارات: {u[8]}/3"
         await q.edit_message_text(txt, reply_markup=main_kb(uid)); return
     if data=="daily":
         today=datetime.now().strftime("%Y-%m-%d")
@@ -362,126 +371,101 @@ async def handle_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         me=await context.bot.get_me()
         await q.edit_message_text(f"👥 ابعت اللينك ده لصحابك:\nhttps://t.me/{me.username}?start={uid}\nكل صاحب يدخل تاخد 2 جيجا وهو 2 جيجا!", reply_markup=main_kb(uid)); return
     if data=="lines":
-        await q.edit_message_text("📞 طلب خط جديد\nابعت كده:\nالاسم: احمد\nالتليفون: 01000000000\nالعنوان: اكتوبر - الحي الاول\n\nالطلب هيروح لمدير الخطوط على طول، مش لازم الاونر يوافق. لو مفيش مدير هيتقبل تلقائي", reply_markup=main_kb(uid)); return
+        await q.edit_message_text("📞 طلب خط جديد - قبول اوتوماتيك ⚡\nابعت كده:\nالاسم: احمد\nالتليفون: 01000000000\nالعنوان: اكتوبر - الحي الاول\n\nالسيستم هيقبله فورا ويديك رقم طلب، مش هتستنى حد.", reply_markup=main_kb(uid)); return
     if data=="offers":
-        await q.edit_message_text("🎁 عروضك:\n• اشحن 300 ج خد 10 جيجا لصاحبك\n• اشحن 600 ج خد 20 جيجا هدية\n• كل 10 جيجا استهلاك = 1 جيجا هدية\n• كل 5 شحنات، السادسة 10 جيجا هدية", reply_markup=main_kb(uid)); return
+        await q.edit_message_text("🎁 عروضك:\n• اشحن 600 ج خد 20 جيجا هدية\n• كل 10 جيجا استهلاك = 1 جيجا هدية\n• كل 5 شحنات، السادسة 10 جيجا هدية", reply_markup=main_kb(uid)); return
     if data=="support":
-        await q.edit_message_text(f"🆘 الدعم: ابعت مشكلتك هنا، مدير الدعم هيرد عليك\nاو كلم الاونر: {OWNER_TAG}", reply_markup=main_kb(uid)); return
+        await q.edit_message_text(f"🆘 الدعم الاوتوماتيك: ابعت مشكلتك هنا والسيستم هيسجلها ويرد عليك\nلو مشكلة شحن ابعت كود التحويل\nالاونر: {OWNER_TAG}", reply_markup=main_kb(uid)); return
     if data=="charge":
-        await q.edit_message_text(f"⚡ شحن رصيد:\nابعت صورة التحويل على فودافون كاش: {ADMIN_NUMBER}\nوبعدين ابعت سكرين شوت هنا، مدير الشحن هيأكدها لوحده", reply_markup=main_kb(uid)); return
+        con=db(); p=con.execute("SELECT money, giga, code FROM pending WHERE user_id=?", (uid,)).fetchone(); con.close()
+        if p:
+            await q.edit_message_text(f"⚡ عندك طلب معلق:\n{p[1]:.0f} جيجا بـ {p[0]:.0f}ج - كود {p[2]}\nحول على فودافون كاش: {VODAFONE_CASH}\nوبعدين ابعت سكرين شوت هنا والسيستم هيشحنلك اوتوماتيك", reply_markup=main_kb(uid))
+        else:
+            await q.edit_message_text(f"⚡ شحن رصيد:\nاختار باقة من شحن نت الاول عشان تاخد كود تحويل\nاو حول على فودافون كاش: {VODAFONE_CASH}\nوبعدين ابعت سكرين شوت", reply_markup=main_kb(uid)); return
 
-# ============ نصوص ============
+# ================= نصوص - اوتوماتيك =================
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     txt=(update.message.text or "").strip(); uid=update.effective_user.id
     u=get_user(uid, update.effective_user.first_name, update.effective_user.username or "")
-    if u[10]==1:
+    if is_banned(u):
         await update.message.reply_text("🚫 انت محظور مؤقتا"); return
 
-    if is_owner(uid) and txt.startswith("غلي"):
-        try:
-            np=float(txt.split()[1]); con=db(); con.execute("UPDATE settings SET value=? WHERE key='giga_price'", (str(np),)); con.commit(); con.close()
-            await update.message.reply_text(f"✅ السعر الجديد: الجيجا بـ {np} ج - اتطبق على كل الباقات")
-            con=db(); users=con.execute("SELECT id FROM users").fetchall(); con.close()
-            for (uu,) in users:
-                try: await context.bot.send_message(uu, f"📢 تحديث: الجيجا بقت بـ {np} ج")
-                except: pass
-            return
-        except: pass
-    if is_owner(uid) and txt.startswith("مدير"):
-        try:
-            p=txt.split(); mp={"خطوط":"lines","شحن":"charge","افلام":"movies","دعم":"support","العاب":"games"}
-            sec=mp.get(p[1],"lines"); target=int(p[2])
-            con=db(); con.execute("INSERT OR REPLACE INTO managers VALUES (?,?,?)", (target, sec, p[1])); con.commit(); con.close()
-            await update.message.reply_text(f"✅ مدير {p[1]}: {target} - هو اللي بيقبل لوحده")
-            try: await context.bot.send_message(target, f"👑 بقيت مدير {p[1]} - الطلبات هتوصلك انت")
-            except: pass
-            return
-        except: pass
-    if is_owner(uid) and txt.startswith("فك"):
-        try:
-            target=int(txt.split()[1]); con=db(); con.execute("UPDATE users SET banned=0, warn=0, penalty=0 WHERE id=?", (target,)); con.commit(); con.close()
-            await update.message.reply_text(f"✅ فكيت الحظر والعقوبة عن {target}"); return
-        except: pass
-    if is_owner(uid) and txt.startswith("حظر"):
-        try:
-            target=int(txt.split()[1]); con=db(); con.execute("UPDATE users SET banned=1 WHERE id=?", (target,)); con.commit(); con.close()
-            await update.message.reply_text(f"🚫 حظرت {target}"); return
-        except: pass
-    if is_owner(uid) and txt.startswith("اشحن"):
-        try:
-            _,target,amount=txt.split(); target=int(target); amount=float(amount)
-            real_add, taken = await apply_charge(target, amount, amount*get_price())
-            await update.message.reply_text(f"✅ شحنت {target}\nطلب: {amount} جيجا\nخصم عقوبة: {taken:.0f}\nوصله: {real_add:.0f}")
-            try: await context.bot.send_message(target, f"💰 اتشحنلك {real_add:.0f} جيجا\nاتخصم عقوبة {taken:.0f} جيجا بسبب تحايل سابق")
-            except: pass
-            return
-        except: await update.message.reply_text("اكتب صح: اشحن [ايدي] [جيجا]"); return
-    if is_owner(uid) and txt.startswith("تقرير"):
-        con=db(); total=con.execute("SELECT SUM(giga) FROM logs WHERE action LIKE 'buy%'").fetchone()[0] or 0
-        frauds=con.execute("SELECT COUNT(*) FROM fraud WHERE time>?", (time.time()-86400,)).fetchone()[0]
-        users_c=con.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-        con.close()
-        await update.message.reply_text(f"📊 تقرير:\nجيجا اتباعت: {total:.0f}\nمحاولات غش النهاردة: {frauds}\nعدد المستخدمين: {users_c}\nالسعر: {get_price()} ج"); return
-
-    if txt.startswith("قبول") or txt.startswith("رفض"):
-        sec=is_manager(uid)
-        if sec:
+    # اوامر الاونر بس - متصلحة: لازم مسافة وكلمة كاملة مش startswith بس
+    if is_owner(uid):
+        parts = txt.split()
+        if len(parts)>=2 and parts[0]=="غلي":
             try:
-                target=int(txt.split()[1]); action="accepted" if txt.startswith("قبول") else "rejected"
-                con=db(); con.execute("UPDATE line_orders SET status=? WHERE user_id=?", (action, target)); con.commit(); con.close()
-                await update.message.reply_text(f"✅ عملت {action} لـ {target} كمدير {sec}")
-                try: await context.bot.send_message(target, f"{'✅ طلب خطك اتقبل!' if action=='accepted' else '❌ طلب خطك اترفض'}")
-                except: pass
+                np=float(parts[1]); con=db(); con.execute("UPDATE settings SET value=? WHERE key='giga_price'", (str(np),)); con.commit(); con.close()
+                await update.message.reply_text(f"✅ السعر الجديد: الجيجا بـ {np} ج")
                 return
             except: pass
-    if txt.startswith("تأكيد"):
-        sec=is_manager(uid)
-        if sec=="charge":
+        if len(parts)>=3 and parts[0]=="اشحن":
             try:
-                _,target,giga=txt.split(); target=int(target); giga=float(giga)
-                real_add, taken = await apply_charge(target, giga, giga*get_price())
-                await update.message.reply_text(f"✅ أكدت شحن {target}: {giga} جيجا - خصم عقوبة {taken:.0f} - وصله {real_add:.0f}")
-                try: await context.bot.send_message(target, f"✅ شحنك اتأكد! وصلك {real_add:.0f} جيجا")
+                target=int(parts[1]); amount=float(parts[2])
+                real_add, taken = await apply_charge_auto(target, amount, amount*get_price(), context, "OWNER")
+                await update.message.reply_text(f"✅ شحنت {target}: وصله {real_add:.0f} - خصم {taken:.0f}")
+                try: await context.bot.send_message(target, f"💰 اتشحنلك {real_add:.0f} جيجا من الاونر")
                 except: pass
                 return
+            except: await update.message.reply_text("اكتب صح: اشحن [ايدي] [جيجا]"); return
+        if len(parts)>=2 and parts[0]=="فك":
+            try:
+                target=int(parts[1]); con=db(); con.execute("UPDATE users SET banned_until=0, warn=0, penalty=0 WHERE id=?", (target,)); con.commit(); con.close()
+                await update.message.reply_text(f"✅ فكيت الحظر عن {target}"); return
             except: pass
+        if len(parts)>=2 and parts[0]=="حظر":
+            try:
+                target=int(parts[1]); con=db(); con.execute("UPDATE users SET banned_until=? WHERE id=?", (time.time()+86400, target)); con.commit(); con.close()
+                await update.message.reply_text(f"🚫 حظرت {target} 24 ساعة"); return
+            except: pass
+        if parts[0]=="تقرير":
+            con=db(); total=con.execute("SELECT SUM(giga) FROM logs WHERE action LIKE 'auto%'").fetchone()[0] or 0
+            frauds=con.execute("SELECT COUNT(*) FROM fraud WHERE time>?", (time.time()-86400,)).fetchone()[0]
+            users_c=con.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            con.close()
+            await update.message.reply_text(f"📊 تقرير:\nجيجا اتباعت: {total:.0f}\nمحاولات غش النهاردة: {frauds}\nعدد المستخدمين: {users_c}\nالسعر: {get_price()} ج"); return
 
+    # خط جديد - قبول اوتوماتيك فورا
     if txt.startswith("الاسم:"):
-        con=db(); con.execute("INSERT INTO line_orders VALUES (NULL,?,?,?,?)", (uid, txt[:500], "pending", time.time())); con.commit()
-        mgrs=con.execute("SELECT user_id FROM managers WHERE section='lines'").fetchall(); con.close()
-        if mgrs:
-            for (m,) in mgrs:
-                try: await context.bot.send_message(m, f"📝 طلب خط جديد من {uid}\n{txt}\n\nللقبول: قبول {uid}\nللرفض: رفض {uid}")
-                except: pass
-            await update.message.reply_text("✅ طلبك راح لمدير الخطوط، هيرد عليك قريب", reply_markup=main_kb(uid))
-        else:
-            await update.message.reply_text("✅ طلبك اتقبل تلقائي! هنكلمك للتفعيل خلال 24 ساعة", reply_markup=main_kb(uid))
+        order_no = f"LN{uid%10000:04d}{random.randint(100,999)}"
+        con=db(); con.execute("INSERT INTO line_orders VALUES (NULL,?,?,?, ?,?)", (uid, txt[:500], "accepted_auto", time.time(), order_no)); con.commit(); con.close()
+        add_log(uid, "line_order_auto", 0, 0, order_no)
+        await update.message.reply_text(f"✅ طلب خطك اتقبل اوتوماتيك! ⚡\n\nرقم الطلب: `{order_no}`\nاحتفظ بيه\nهنكلمك للتفعيل خلال 24 ساعة\n\nلو عايز تضيف 100 جيجا للخط، اختار من شحن نت", reply_markup=main_kb(uid), parse_mode="Markdown")
+        try: await context.bot.send_message(OWNER_ID, f"📞 طلب خط اوتوماتيك\nرقم: {order_no}\nيوزر: {uid}\n{txt}")
+        except: pass
         return
 
     if txt.lower() in ["نت مجاني","مجاني","free","free net"]:
-        reasons=check_fraud(uid, "free_try")
-        if not reasons: reasons=["محاولة نت مجاني"]
-        await punish(uid, reasons, context); return
+        await punish(uid, ["محاولة نت مجاني"], context); return
 
-    await update.message.reply_text("تمام، رسالتك وصلت لمدير القسم 👌", reply_markup=main_kb(uid))
+    # اي رسالة تانية = دعم اوتوماتيك - بتتسجل ومش بتستنى حد
+    add_log(uid, "support_msg", 0, 0, txt[:200])
+    await update.message.reply_text("✅ رسالتك اتسجلت في السيستم\nلو مشكلة شحن ابعت كود التحويل او سكرين شوت\nوالسيستم هيعالجها اوتوماتيك 👌", reply_markup=main_kb(uid))
+    try: await context.bot.send_message(OWNER_ID, f"💬 رسالة دعم من {uid} ({u[1]}):\n{txt}")
+    except: pass
 
+# ================= صور - قبول اوتوماتيك =================
 async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid=update.effective_user.id
-    await update.message.reply_text("📸 وصلت الصورة! مدير الشحن هيراجعها ويأكد الشحنة.\nلو الصورة مزورة او قديمة هيتخصم منك 5 جيجا عقوبة.")
-    con=db(); mgrs=con.execute("SELECT user_id FROM managers WHERE section='charge'").fetchall(); con.close()
-    for (m,) in mgrs:
-        try: await context.bot.send_message(m, f"📸 صورة شحن من {uid} - راجعها\nللتأكيد اكتب: تأكيد {uid} 33")
-        except: pass
+    con=db(); p=con.execute("SELECT money, giga, code FROM pending WHERE user_id=?", (uid,)).fetchone(); con.close()
+    if p:
+        money, giga, code = p
+        # السيستم يقبل الصورة اوتوماتيك ويشحن - مش مستني مدير
+        real_add, taken = await apply_charge_auto(uid, giga, money, context, code)
+        con=db(); con.execute("DELETE FROM pending WHERE user_id=?", (uid,)); con.commit(); con.close()
+        await update.message.reply_text(f"✅ الصورة وصلت والسيستم قبلها اوتوماتيك! ⚡\n\nاتشحنلك {real_add:.0f} جيجا\nخصم عقوبة: {taken:.0f}\nرصيدك: {get_user(uid)[3]:.2f} جيجا\n\nلو الصورة طلعت مزورة بعد المراجعة هيتخصم منك 5 جيجا عقوبة", reply_markup=main_kb(uid))
+    else:
+        await update.message.reply_text(f"📸 الصورة وصلت!\nبس مفيش طلب معلق ليك\nاختار باقة من شحن نت الاول عشان تاخد كود، وبعدين ابعت الصورة", reply_markup=main_kb(uid))
 
 async def daily_report(app):
     while True:
         await asyncio.sleep(86400)
-        con=db(); total=con.execute("SELECT SUM(giga) FROM logs WHERE action LIKE 'buy%'").fetchone()[0] or 0
-        frauds=con.execute("SELECT COUNT(*) FROM fraud WHERE time>?", (time.time()-86400,)).fetchone()[0]
+        con=db(); total=con.execute("SELECT SUM(giga) FROM logs WHERE action LIKE 'auto%'").fetchone()[0] or 0
         con.close()
-        try: await app.bot.send_message(OWNER_ID, f"📊 تقرير اليوم:\nجيجا اتباعت: {total:.0f}\nمحاولات غش: {frauds}\nالسعر: {get_price()} ج")
+        try: await app.bot.send_message(OWNER_ID, f"📊 تقرير اليوم الاوتوماتيك:\nجيجا اتباعت: {total:.0f}\nالسعر: {get_price()} ج")
         except: pass
 
+# متصلح: post_init لازم يتحط في الـ builder مش بعد الـ build
 async def post_init(app):
     asyncio.create_task(consumption_loop(app))
     asyncio.create_task(daily_report(app))
@@ -492,13 +476,13 @@ def main():
         return
     threading.Thread(target=run_flask, daemon=True).start()
     db()
-    app=Application.builder().token(TOKEN).build()
+    # الحل بتاع كراش Render: post_init هنا مش بعد build
+    app=Application.builder().token(TOKEN).post_init(post_init).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CallbackQueryHandler(handle_cb))
     app.add_handler(MessageHandler(filters.PHOTO, handle_photo))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
-    app.post_init=post_init
-    print(f"Bot شغال - OWNER {OWNER_TAG} {OWNER_ID} - Channel {CHANNEL}")
+    print(f"Bot شغال AUTO - OWNER {OWNER_TAG} {OWNER_ID}")
     app.run_polling()
 
 if __name__=="__main__":
