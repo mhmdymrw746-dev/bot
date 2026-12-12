@@ -1075,7 +1075,7 @@ def run_bot():
         await telegram_app.start()
         await telegram_app.updater.start_polling(drop_pending_updates=True)
         await asyncio.Event().wait()
-    asyncio.run(_main()) 
+    asyncio.run(_main())
 if __name__ == "__main__":
     # شغل البوت في خيط لوحده
     t = threading.Thread(target=run_bot, daemon=True)
