@@ -1070,9 +1070,12 @@ def stats():
 import threading
 
 def run_bot():
-    print("🤖 البوت شغال Polling...")
-    telegram_app.run_polling(drop_pending_updates=True)
-
+       async def _main():
+        await telegram_app.initialize()
+        await telegram_app.start()
+        await telegram_app.updater.start_polling(drop_pending_updates=True)
+        await asyncio.Event().wait()
+    asyncio.run(_main()) 
 if __name__ == "__main__":
     # شغل البوت في خيط لوحده
     t = threading.Thread(target=run_bot, daemon=True)
