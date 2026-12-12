@@ -1066,13 +1066,20 @@ def stats():
 # القسم 15 - التشغيل
 # ============================================================
 
+# ============ التشغيل الجديد - Polling + Flask مع بعض ============
+import threading
+
+def run_bot():
+    print("🤖 البوت شغال Polling...")
+    telegram_app.run_polling(drop_pending_updates=True)
+
 if __name__ == "__main__":
-    if os.environ.get("PORT"):
-        print(f"🚀 شركة نت شغالة Flask - Webhook Mode - {BOT_VERSION}")
-        flask_app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
-    else:
-        print(f"🚀 شركة نت شغالة Polling Mode - {BOT_VERSION}")
-        telegram_app.run_polling()
+    # شغل البوت في خيط لوحده
+    t = threading.Thread(target=run_bot, daemon=True)
+    t.start()
+    print("🚀 السيرفر شغال Flask + Polling")
+    port = int(os.environ.get("PORT", 5000))
+    flask_app.run(host="0.0.0.0", port=port)
 
 # ============================================================
 # نهاية الملف - 1000+ سطر
