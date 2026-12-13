@@ -12,8 +12,7 @@ CHANNEL = "yuoe80"
 COMMISSION = 0.10
 DB_FILE = "souq_db.json"
 
-bot = telebot.TeleBot(BOT_TOKEN)
-
+bot = telebot.TeleBot(TOKEN)
 def load():
     if os.path.exists(DB_FILE):
         return json.load(open(DB_FILE, encoding="utf-8"))
