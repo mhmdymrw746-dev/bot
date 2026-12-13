@@ -1,331 +1,309 @@
-# ==========================================
-# 🏪 سوق مصر - BOT نهائي 3D
-# اونر: 8188263997 - قناة: @yuoe80
-# ==========================================
-import telebot, json, os, random, time
+import os, telebot, time, threading
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-import os
 TOKEN = os.environ.get("TOKEN")
-OWNER_ID = 8188263997
-CHANNEL = "yuoe80"
-COMMISSION = 0.10
-DB_FILE = "souq_db.json"
-
 bot = telebot.TeleBot(TOKEN)
-def load():
-    if os.path.exists(DB_FILE):
-        return json.load(open(DB_FILE, encoding="utf-8"))
-    return {"users": {}, "items": [], "orders": []}
 
-def save():
-    json.dump(db, open(DB_FILE, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+# ===== الاونر والقناة - بتاعتك =====
+OWNER_ID = 8188263997
+CHANNEL_ID = "@yuoe80"
+CHANNEL_LINK = "https://t.me/yuoe80"
 
-db = load()
+# ===== CORE =====
+pressure = 0
+heat = 30
+online_users = set()
+maintenance_until = 0
+coins = {}
+inventory = {}
+black_market_open = False
+user_listings = []
+pending_sell = {}
+banned = set()
 
-def get_user(uid, name=""):
-    uid = str(uid)
-    if uid not in db["users"]:
-        db["users"][uid] = {"name": name, "balance": 0, "rating": 5.0, "rates": 0, "sales": 0, "warns": 0, "banned": False, "last_daily": ""}
-    return db["users"][uid]
+MAINTENANCE_TIME = 5 * 60
+CRASH_USERS = 5
 
-def is_owner(uid): return int(uid) == OWNER_ID
-def balance_text(uid):
-    if is_owner(uid): return "♾️ لا نهائي"
-    return f"{get_user(uid)['balance']} ج"
+MARKET = [
+    ("🔫 سلاح نادر", 100),
+    ("🛡️ درع اسطوري", 150),
+    ("💎 جوهرة", 200),
+    ("🚗 عربية سباق", 500),
+    ("🏠 فيلا", 1000),
+]
+BLACK_MARKET = [
+    ("☠️ سلاح محظور", 300),
+    ("👻 قناع مخفي", 400),
+    ("💣 قنبلة ضغط", 250),
+    ("🔑 مفتاح السوق الاسود", 800),
+    ("🧪 مصل تبريد", 150),
+]
+
+def is_subscribed(uid):
+    try:
+        m = bot.get_chat_member(CHANNEL_ID, uid)
+        return m.status in ["member", "administrator", "creator"]
+    except:
+        return False
 
 def check_sub(uid):
-    if is_owner(uid): return True
-    try:
-        m = bot.get_chat_member(f"@{CHANNEL}", uid)
-        return m.status in ["member", "administrator", "creator"]
-    except: return False
-
-def header(t): return f"╔══════════════╗\n  {t}\n╚══════════════╝\n"
-
-def main_kb(uid):
-    kb = InlineKeyboardMarkup(row_width=2)
-    kb.add(
-        InlineKeyboardButton("🛒 🛍️ السوق 🛍️ 🛒", callback_data="market"),
-        InlineKeyboardButton("🖤 سوق سودا 🖤", callback_data="black"),
-    )
-    kb.add(
-        InlineKeyboardButton("💰 محفظتي 💰", callback_data="wallet"),
-        InlineKeyboardButton("💸 تحويل فلوس 💸", callback_data="transfer"),
-    )
-    kb.add(
-        InlineKeyboardButton("➕ اعرض حاجتي ➕", callback_data="sell"),
-        InlineKeyboardButton("📦 طلباتي 📦", callback_data="my_orders"),
-    )
-    kb.add(
-        InlineKeyboardButton("🎁 مكافأة يومية 🎁", callback_data="daily"),
-        InlineKeyboardButton("🏆 افضل البايعين 🏆", callback_data="top"),
-    )
-    if is_owner(uid):
-        kb.add(InlineKeyboardButton("👑 لوحة الاونر 👑", callback_data="owner"))
-    return kb
+    if uid == OWNER_ID: return True
+    if uid in banned: return False
+    return is_subscribed(uid)
 
 def sub_kb():
     kb = InlineKeyboardMarkup()
-    kb.add(InlineKeyboardButton("📢 اشترك في القناة 📢", url=f"https://t.me/{CHANNEL}"))
-    kb.add(InlineKeyboardButton("✅ اتأكد اني اشتركت", callback_data="check_sub"))
+    kb.add(InlineKeyboardButton("📢 اشترك في القناة @yuoe80", url=CHANNEL_LINK))
+    kb.add(InlineKeyboardButton("✅ تحققت، دخلني", callback_data="check_sub"))
     return kb
 
-@bot.message_handler(commands=["start"])
+def is_maintenance(): return time.time() < maintenance_until
+def status_text():
+    return f"""
+👥 اونلاين: {len(online_users)} / {CRASH_USERS}
+🌡️ الحرارة: {heat}° {'🟢' if heat<50 else '🟡' if heat<80 else '🔴'}
+🔥 الضغط: {pressure}% {'🟢' if pressure<40 else '🟡' if pressure<70 else '🔴 هيقع!'}
+{'🌑 السوق الاسود مفتوح!' if black_market_open else '🌑 السوق الاسود مقفول'}
+🏪 عروض الناس: {len(user_listings)} عرض
+"""
+
+def add_pressure(a):
+    global pressure
+    if heat >= 80: a += 10
+    if black_market_open: a += 5
+    pressure += a
+    check_crash()
+def add_heat(a):
+    global heat
+    heat = min(100, heat + a)
+    if heat >= 60: open_black()
+    check_crash()
+def check_crash():
+    if pressure >= 100 or heat >= 100 or len(online_users) >= CRASH_USERS:
+        start_maintenance()
+def open_black():
+    global black_market_open
+    if not black_market_open:
+        black_market_open = True
+        for uid in list(online_users):
+            try: bot.send_message(uid, "🌑 السوق الاسود فتح!")
+            except: pass
+def start_maintenance():
+    global maintenance_until
+    if is_maintenance(): return
+    maintenance_until = time.time() + MAINTENANCE_TIME
+    for uid in list(online_users):
+        try: bot.send_message(uid, f"💥 السيستم وقع!\n🌡️ {heat}° - 🔥 {pressure}%\n🛠️ صيانة 5 دقايق")
+        except: pass
+    threading.Timer(MAINTENANCE_TIME, end_maintenance).start()
+def end_maintenance():
+    global pressure, heat, black_market_open, online_users
+    pressure=0; heat=30; black_market_open=False
+    for uid in list(online_users):
+        coins[uid]=coins.get(uid,0)+10
+        try: bot.send_message(uid, "✅ رجعت! +10 كوين تعويض")
+        except: pass
+    online_users.clear()
+
+def main_menu():
+    kb = InlineKeyboardMarkup()
+    kb.add(InlineKeyboardButton("🛒 السوق العادي", callback_data="market"))
+    kb.add(InlineKeyboardButton("🌑 السوق الاسود", callback_data="black"))
+    kb.add(InlineKeyboardButton("📦 اعرض حاجتك", callback_data="sell_start"))
+    kb.add(InlineKeyboardButton("🏪 سوق الناس - قديم وجديد", callback_data="people_market"))
+    kb.add(InlineKeyboardButton("🎒 شنطتي", callback_data="bag"))
+    kb.add(InlineKeyboardButton("💰 رصيدي", callback_data="balance"))
+    kb.add(InlineKeyboardButton("📊 حالة السيستم", callback_data="status"))
+    return kb
+
+def market_kb(is_black=False):
+    kb = InlineKeyboardMarkup()
+    items = BLACK_MARKET if is_black else MARKET
+    for i,(n,p) in enumerate(items):
+        kb.add(InlineKeyboardButton(f"{n} - {p} 🪙", callback_data=f"buy_{'b' if is_black else 'm'}_{i}"))
+    kb.add(InlineKeyboardButton("🔙 رجوع", callback_data="back"))
+    return kb
+
+# ===== اوامر الاونر =====
+@bot.message_handler(commands=['owner', 'admin'])
+def owner_panel(m):
+    if m.chat.id != OWNER_ID:
+        return bot.send_message(m.chat.id, "❌ انت مش الاونر!")
+    kb = InlineKeyboardMarkup()
+    kb.add(InlineKeyboardButton("📊 احصائيات", callback_data="owner_stats"))
+    kb.add(InlineKeyboardButton("📢 اذاعة", callback_data="owner_broadcast"))
+    kb.add(InlineKeyboardButton("🛠️ صيانة يدوي", callback_data="owner_maint"))
+    kb.add(InlineKeyboardButton("❄️ تبريد فوري", callback_data="owner_cool"))
+    kb.add(InlineKeyboardButton("💣 تفجير السيستم", callback_data="owner_crash"))
+    bot.send_message(m.chat.id, f"👑 لوحة الاونر - 8188263997\n{status_text()}", reply_markup=kb)
+
+@bot.message_handler(commands=['addcoins'])
+def addcoins_cmd(m):
+    if m.chat.id != OWNER_ID: return
+    try:
+        _, uid, amount = m.text.split()
+        coins[int(uid)] = coins.get(int(uid),0) + int(amount)
+        bot.send_message(m.chat.id, f"✅ ضفت {amount} لـ {uid}")
+        bot.send_message(int(uid), f"👑 الاونر بعتلك {amount} 🪙")
+    except: bot.send_message(m.chat.id, "استخدم: /addcoins [ايدي] [مبلغ]")
+
+@bot.message_handler(commands=['ban'])
+def ban_cmd(m):
+    if m.chat.id != OWNER_ID: return
+    try:
+        uid = int(m.text.split()[1]); banned.add(uid)
+        bot.send_message(m.chat.id, f"✅ بانت {uid}")
+    except: bot.send_message(m.chat.id, "استخدم: /ban [ايدي]")
+
+@bot.message_handler(commands=['unban'])
+def unban_cmd(m):
+    if m.chat.id != OWNER_ID: return
+    try:
+        uid = int(m.text.split()[1]); banned.discard(uid)
+        bot.send_message(m.chat.id, f"✅ فكيت بان {uid}")
+    except: bot.send_message(m.chat.id, "استخدم: /unban [ايدي]")
+
+@bot.message_handler(commands=['broadcast'])
+def broadcast_cmd(m):
+    if m.chat.id != OWNER_ID: return
+    text = m.text.replace("/broadcast", "").strip()
+    if not text: return bot.send_message(m.chat.id, "اكتب: /broadcast رسالتك")
+    for uid in list(online_users):
+        try: bot.send_message(uid, f"📢 من الاونر:\n{text}")
+        except: pass
+    bot.send_message(m.chat.id, "✅ اتبعتت")
+
+@bot.message_handler(commands=['start'])
 def start(m):
-    get_user(m.from_user.id, m.from_user.first_name); save()
-    if get_user(m.from_user.id)["banned"]:
-        bot.send_message(m.chat.id, "🚫 انت محظور اوتوماتيك من السيستم"); return
-    if not check_sub(m.from_user.id):
-        bot.send_message(m.chat.id, f"{header('🔒 اشتراك اجباري 🔒')}\nلازم تشترك الاول 👇", reply_markup=sub_kb()); return
-    bot.send_message(m.chat.id, f"{header('🏪 سوق مصر 🏪')}\nاهلا {m.from_user.first_name} 👋\n\n💰 رصيدك: {balance_text(m.from_user.id)}\n⭐ تقييمك: {get_user(m.from_user.id)['rating']}\n\nاختار 👇", reply_markup=main_kb(m.from_user.id))
+    uid = m.chat.id
+    if uid in banned:
+        return bot.send_message(uid, "🚫 انت مبند من الاونر!")
+    if not check_sub(uid):
+        return bot.send_message(uid, "🚫 لازم تشترك في القناة الاول عشان تدخل المدينة!\n\n📢 قناتنا: @yuoe80\nاشترك وبعدين دوس تحققت", reply_markup=sub_kb())
+    if is_maintenance():
+        left = int(maintenance_until - time.time())
+        return bot.send_message(uid, f"🚧 صيانة فاضل {left//60}:{left%60:02d}")
+    online_users.add(uid)
+    coins.setdefault(uid, 500)
+    inventory.setdefault(uid, [])
+    add_heat(15); add_pressure(20)
+    if is_maintenance(): return
+    bot.send_message(uid, f"اهلا بيك في المدينة 🔥\n{status_text()}", reply_markup=main_menu())
 
-@bot.callback_query_handler(func=lambda c: c.data == "check_sub")
-def check_sub_cb(c):
-    if check_sub(c.from_user.id):
-        bot.edit_message_text(f"{header('✅ تمام ✅')}\nنورت السوق!", c.message.chat.id, c.message.message_id, reply_markup=main_kb(c.from_user.id))
-    else: bot.answer_callback_query(c.id, "لسه مشتركتش!", show_alert=True)
+@bot.callback_query_handler(func=lambda c: True)
+def handle(c):
+    uid = c.message.chat.id
+    if c.data == "owner_stats":
+        if uid != OWNER_ID: return
+        return bot.send_message(uid, f"📊 احصائيات الاونر:\n{status_text()}\n👥 اونلاين: {list(online_users)}\n🚫 مبندين: {len(banned)}\n🏪 عروض: {len(user_listings)}")
+    if c.data == "owner_maint":
+        if uid != OWNER_ID: return
+        start_maintenance(); return bot.send_message(uid, "🛠️ دخلت صيانة يدوي")
+    if c.data == "owner_cool":
+        global heat, pressure
+        if uid != OWNER_ID: return
+        heat=30; pressure=0; return bot.send_message(uid, "❄️ بردت السيستم فوري")
+    if c.data == "owner_crash":
+        if uid != OWNER_ID: return
+        pressure=100; check_crash(); return bot.send_message(uid, "💣 فجرت السيستم")
+    if c.data == "owner_broadcast":
+        if uid != OWNER_ID: return
+        return bot.send_message(uid, "اكتب: /broadcast رسالتك")
 
-@bot.callback_query_handler(func=lambda c: c.data == "home")
-def home(c):
-    bot.edit_message_text(f"{header('🏪 سوق مصر 🏪')}\n💰 رصيدك: {balance_text(c.from_user.id)}", c.message.chat.id, c.message.message_id, reply_markup=main_kb(c.from_user.id))
+    if c.data == "check_sub":
+        if not check_sub(uid):
+            return bot.answer_callback_query(c.id, "❌ لسه مش مشترك في @yuoe80!", show_alert=True)
+        online_users.add(uid); coins.setdefault(uid,500); inventory.setdefault(uid,[])
+        return bot.send_message(uid, f"✅ اشتركت! اهلا بيك 🔥\n{status_text()}", reply_markup=main_menu())
+    if uid in banned:
+        return bot.answer_callback_query(c.id, "🚫 انت مبند")
+    if not check_sub(uid):
+        return bot.send_message(uid, "🚫 اشترك الاول!", reply_markup=sub_kb())
+    if is_maintenance():
+        left = int(maintenance_until - time.time())
+        return bot.answer_callback_query(c.id, f"صيانة - فاضل {left//60} د")
 
-@bot.callback_query_handler(func=lambda c: c.data in ["market", "black"])
-def show_market(c):
-    is_black = c.data == "black"
-    items = [it for it in db["items"] if it.get("black", False) == is_black and it.get("active", True)]
-    title = "🖤 سوق سودا 🖤" if is_black else "🛒 السوق 🛒"
-    if not items:
-        kb = InlineKeyboardMarkup(); kb.add(InlineKeyboardButton("🔙 رجوع", callback_data="home"))
-        bot.edit_message_text(f"{header(title)}\nمفيش حاجة دلوقتي.", c.message.chat.id, c.message.message_id, reply_markup=kb); return
-    kb = InlineKeyboardMarkup()
-    for it in items[-15:]:
-        s = get_user(it["seller"])
-        kb.add(InlineKeyboardButton(f"📦 {it['name']} - {it['price']}ج ⭐{s['rating']}", callback_data=f"view_{it['id']}"))
-    kb.add(InlineKeyboardButton("🔙 رجوع", callback_data="home"))
-    bot.edit_message_text(f"{header(title)}\n━━━ ✦ ━━━\nاختار حاجة 👇", c.message.chat.id, c.message.message_id, reply_markup=kb)
+    add_pressure(20)
+    if is_maintenance(): return
 
-@bot.callback_query_handler(func=lambda c: c.data.startswith("view_"))
-def view_item(c):
-    it = next((x for x in db["items"] if str(x["id"]) == c.data.split("_")[1]), None)
-    if not it: return
-    s = get_user(it["seller"])
-    kb = InlineKeyboardMarkup()
-    kb.add(InlineKeyboardButton(f"✅ اشتري بـ {it['price']}ج - ضمان 🛡️", callback_data=f"buy_{it['id']}"))
-    kb.add(InlineKeyboardButton("💬 كلم البايع 💬", callback_data=f"chat_{it['seller']}"))
-    kb.add(InlineKeyboardButton("🚩 بلاغ نصب", callback_data=f"report_{it['seller']}"))
-    kb.add(InlineKeyboardButton("🔙 رجوع", callback_data="home"))
-    warn = "\n⚠️ سوق سودا - السيستم ممكن يكشفها!" if it.get("black") else ""
-    bot.edit_message_text(f"{header('📦 '+it['name'])}\n💰 السعر: {it['price']}ج\n👤 البايع: {s['name']}\n⭐ تقييمه: {s['rating']} ({s['rates']} تقييم)\n📝 {it.get('desc','')}{warn}", c.message.chat.id, c.message.message_id, reply_markup=kb)
-
-@bot.callback_query_handler(func=lambda c: c.data == "sell")
-def sell_ask(c):
-    msg = bot.send_message(c.message.chat.id, "ابعت كده:\n`اسم | سعر | وصف | عادي ولا سودا`\nمثال: `ايفون 13 | 5000 | ممتاز | عادي`")
-    bot.register_next_step_handler(msg, do_sell)
-
-def do_sell(m):
-    try:
-        p = m.text.split("|")
-        name, price, desc = p[0].strip(), int(p[1].strip()), p[2].strip()
-        is_black = "سودا" in p[3] if len(p) > 3 else False
-        if price > 1000000:
-            bot.send_message(m.chat.id, "❌ السيستم رفض - السعر مبالغ فيه"); return
-        db["items"].append({"id": int(time.time()*1000), "seller": str(m.from_user.id), "name": name, "price": price, "desc": desc, "black": is_black, "active": True}); save()
-        bot.send_message(m.chat.id, f"✅ اتعرضت في {'السوق السودا 🖤' if is_black else 'السوق 🛒'}", reply_markup=main_kb(m.from_user.id))
-    except: bot.send_message(m.chat.id, "❌ غلط في الصيغة")
-
-@bot.callback_query_handler(func=lambda c: c.data.startswith("buy_"))
-def buy(c):
-    it = next((x for x in db["items"] if str(x["id"]) == c.data.split("_")[1]), None)
-    buyer = get_user(c.from_user.id)
-    if it.get("black") and random.random() < 0.20:
-        it["active"] = False
-        s = get_user(it["seller"]); s["warns"] += 1
-        if s["warns"] >= 3: s["banned"] = True
-        save()
-        bot.edit_message_text("🚨 السيستم كشف البيعة! اتلغت والبايع خد انذار.", c.message.chat.id, c.message.message_id); return
-    if not is_owner(c.from_user.id) and buyer["balance"] < it["price"]:
-        bot.answer_callback_query(c.id, "فلوسك مش كفاية!", show_alert=True); return
-    if not is_owner(c.from_user.id): buyer["balance"] -= it["price"]
-    it["active"] = False
-    o = {"id": int(time.time()*1000), "item": it["name"], "price": it["price"], "buyer": str(c.from_user.id), "seller": it["seller"], "status": "waiting", "time": time.time()}
-    db["orders"].append(o); save()
-    kb = InlineKeyboardMarkup()
-    kb.add(InlineKeyboardButton("✅ استلمت", callback_data=f"got_{o['id']}"))
-    kb.add(InlineKeyboardButton("❌ موصلنيش", callback_data=f"notgot_{o['id']}"))
-    bot.edit_message_text(f"{header('🛡️ ضمان اوتوماتيك 🛡️')}\nاشتريت {it['name']} بـ {it['price']}ج\nالفلوس محجوزة عند السيستم.\nلما تستلم دوس استلمت.", c.message.chat.id, c.message.message_id, reply_markup=kb)
-    try: bot.send_message(int(it["seller"]), f"🔥 حد اشترى {it['name']} منك! ابعتله الحاجة.")
-    except: pass
-
-@bot.callback_query_handler(func=lambda c: c.data.startswith("got_"))
-def got(c):
-    o = next((x for x in db["orders"] if str(x["id"]) == c.data.split("_")[1]), None)
-    if not o or o["status"] != "waiting": return
-    o["status"] = "done"
-    s = get_user(o["seller"]); comm = int(o["price"] * COMMISSION)
-    s["balance"] += (o["price"] - comm); s["sales"] += 1; save()
-    kb = InlineKeyboardMarkup()
-    for i in [1,2,3,4,5]: kb.add(InlineKeyboardButton(f"{'⭐'*i}", callback_data=f"rate_{o['seller']}_{i}"))
-    bot.edit_message_text(f"✅ تم! السيستم حول {o['price']-comm}ج للبايع واخد عمولة {comm}ج.\nقيم البايع 👇", c.message.chat.id, c.message.message_id, reply_markup=kb)
-
-@bot.callback_query_handler(func=lambda c: c.data.startswith("notgot_"))
-def notgot(c):
-    o = next((x for x in db["orders"] if str(x["id"]) == c.data.split("_")[1]), None)
-    if not o or o["status"] != "waiting": return
-    o["status"] = "refunded"
-    get_user(o["buyer"])["balance"] += o["price"]
-    s = get_user(o["seller"]); s["warns"] += 1
-    if s["warns"] >= 3: s["banned"] = True
-    save()
-    bot.edit_message_text("↩️ السيستم رجعلك فلوسك كاملة والبايع خد انذار.", c.message.chat.id, c.message.message_id)
-
-@bot.callback_query_handler(func=lambda c: c.data.startswith("rate_"))
-def rate(c):
-    _, sid, stars = c.data.split("_")
-    s = get_user(sid); s["rating"] = round((s["rating"]*s["rates"] + int(stars))/(s["rates"]+1), 1); s["rates"] += 1; save()
-    bot.edit_message_text(f"شكرا! قيمت البايع {stars} ⭐", c.message.chat.id, c.message.message_id)
-
-@bot.callback_query_handler(func=lambda c: c.data.startswith("report_"))
-def report(c):
-    sid = c.data.split("_")[1]
-    s = get_user(sid); s["warns"] += 1
-    if s["warns"] >= 3: s["banned"] = True
-    save()
-    bot.answer_callback_query(c.id, f"تم البلاغ! البايع عنده {s['warns']} انذار", show_alert=True)
-
-@bot.callback_query_handler(func=lambda c: c.data == "wallet")
-def wallet(c):
-    bot.edit_message_text(f"{header('💰 محفظتي 💰')}\nرصيدك: {balance_text(c.from_user.id)}\n\nللشحن: فودافون كاش - كلم الاونر", c.message.chat.id, c.message.message_id, reply_markup=main_kb(c.from_user.id))
-
-@bot.callback_query_handler(func=lambda c: c.data == "transfer")
-def transfer_ask(c):
-    msg = bot.send_message(c.message.chat.id, "ابعت: `ايدي اللي هتحوله | المبلغ`\nمثال: `123456789 | 100`")
-    bot.register_next_step_handler(msg, do_transfer)
-
-def do_transfer(m):
-    try:
-        to_id, amount = m.text.split("|"); to_id = to_id.strip(); amount = int(amount.strip())
-        me = get_user(m.from_user.id)
-        if not is_owner(m.from_user.id) and me["balance"] < amount:
-            bot.send_message(m.chat.id, "❌ فلوسك مش كفاية"); return
-        if not is_owner(m.from_user.id): me["balance"] -= amount
-        get_user(to_id)["balance"] += amount; save()
-        bot.send_message(m.chat.id, f"✅ حولت {amount}ج بنجاح!")
-        try: bot.send_message(int(to_id), f"💸 وصلك تحويل {amount}ج من {m.from_user.first_name}")
+    if c.data == "market":
+        add_heat(5); bot.send_message(uid, f"🛒 السوق العادي\n{status_text()}", reply_markup=market_kb(False))
+    elif c.data == "black":
+        if not black_market_open and heat < 60:
+            return bot.send_message(uid, f"🌑 مقفول! لازم حرارة 60°+\nدلوقتي: {heat}°")
+        add_pressure(10); bot.send_message(uid, f"🌑 السوق الاسود\n{status_text()}", reply_markup=market_kb(True))
+    elif c.data == "bag":
+        items = inventory.get(uid,[]); txt="\n".join(items) if items else "فاضية"
+        bot.send_message(uid, f"🎒 شنطتك:\n{txt}", reply_markup=main_menu())
+    elif c.data == "balance":
+        bot.send_message(uid, f"💰 معاك: {coins.get(uid,0)} 🪙", reply_markup=main_menu())
+    elif c.data == "status":
+        bot.send_message(uid, status_text(), reply_markup=main_menu())
+    elif c.data == "back":
+        bot.send_message(uid, "القايمة", reply_markup=main_menu())
+    elif c.data == "sell_start":
+        kb = InlineKeyboardMarkup()
+        kb.add(InlineKeyboardButton("✨ جديد - زيرو", callback_data="sell_new"))
+        kb.add(InlineKeyboardButton("♻️ مستعمل - قديم", callback_data="sell_old"))
+        kb.add(InlineKeyboardButton("🔙 رجوع", callback_data="back"))
+        bot.send_message(uid, "هتعرض ايه؟", reply_markup=kb)
+    elif c.data in ["sell_new","sell_old"]:
+        cond = "✨ جديد" if c.data=="sell_new" else "♻️ مستعمل"
+        pending_sell[uid] = {"cond": cond}
+        bot.send_message(uid, f"اخترت: {cond}\nابعت اسم الحاجة:")
+    elif c.data == "people_market":
+        if not user_listings:
+            return bot.send_message(uid, "🏪 فاضي لسه!", reply_markup=main_menu())
+        new_items = [x for x in user_listings if "جديد" in x['cond']]
+        old_items = [x for x in user_listings if "مستعمل" in x['cond']]
+        txt = "🏪 سوق الناس:\n\n✨ جديد:\n" + "\n".join([f"- {x['name']} | {x['price']} 🪙 | {x['seller_name']}" for x in new_items])
+        txt += "\n\n♻️ مستعمل - قديم:\n" + "\n".join([f"- {x['name']} | {x['price']} 🪙 | {x['seller_name']}" for x in old_items])
+        kb = InlineKeyboardMarkup()
+        for i,item in enumerate(user_listings):
+            kb.add(InlineKeyboardButton(f"{item['cond']} {item['name']} - {item['price']} 🪙", callback_data=f"buy_people_{i}"))
+        kb.add(InlineKeyboardButton("🔙 رجوع", callback_data="back"))
+        bot.send_message(uid, txt, reply_markup=kb)
+    elif c.data.startswith("buy_people_"):
+        idx = int(c.data.split("_")[-1])
+        if idx >= len(user_listings): return bot.send_message(uid, "اتباعت!")
+        item = user_listings[idx]
+        if item['seller_id']==uid: return bot.send_message(uid, "دي حاجتك!")
+        if coins.get(uid,0) < item['price']: return bot.send_message(uid, "❌ فلوسك مش كفاية!")
+        coins[uid]-=item['price']; coins[item['seller_id']]=coins.get(item['seller_id'],0)+item['price']
+        inventory.setdefault(uid,[]).append(f"{item['name']} ({item['cond']})")
+        user_listings.pop(idx); add_heat(10); add_pressure(15)
+        bot.send_message(uid, f"✅ اشتريت {item['name']} {item['cond']}", reply_markup=main_menu())
+        try: bot.send_message(item['seller_id'], f"💰 حد اشترى: {item['name']} - خدت {item['price']} 🪙")
         except: pass
-    except: bot.send_message(m.chat.id, "❌ غلط في الصيغة")
+    elif c.data.startswith("buy_"):
+        _,typ,idx = c.data.split("_"); idx=int(idx)
+        if typ=="m": name,price=MARKET[idx]; add_heat(5)
+        else: name,price=BLACK_MARKET[idx]; add_heat(15); add_pressure(15)
+        if coins.get(uid,0)<price: return bot.send_message(uid, "❌ فلوسك مش كفاية!")
+        coins[uid]-=price; inventory[uid].append(name)
+        if "قنبلة" in name: add_pressure(30)
+        elif "مصل" in name: heat=max(30,heat-20)
+        bot.send_message(uid, f"✅ اشتريت {name}\nباقي: {coins[uid]} 🪙", reply_markup=main_menu())
 
-@bot.callback_query_handler(func=lambda c: c.data == "daily")
-def daily(c):
-    u = get_user(c.from_user.id); today = time.strftime("%Y-%m-%d")
-    if u["last_daily"] == today:
-        bot.answer_callback_query(c.id, "خدت مكافأة النهاردة خلاص!", show_alert=True); return
-    u["last_daily"] = today; u["balance"] += 20; save()
-    bot.answer_callback_query(c.id, "🎁 خدت 20ج مكافأة!", show_alert=True)
+@bot.message_handler(func=lambda m: m.chat.id in pending_sell)
+def sell_flow(m):
+    uid=m.chat.id
+    if uid in banned: return
+    if not check_sub(uid): return bot.send_message(uid, "اشترك الاول!", reply_markup=sub_kb())
+    step=pending_sell[uid]
+    if "name" not in step:
+        step["name"]=m.text; bot.send_message(uid, f"تمام: {m.text} {step['cond']}\nهتبيعها بكام؟ ابعت رقم")
+    elif "price" not in step:
+        try: price=int(m.text)
+        except: return bot.send_message(uid, "ابعت رقم بس")
+        step["price"]=price
+        user_listings.append({"name":step["name"],"cond":step["cond"],"price":price,"seller_id":uid,"seller_name":m.from_user.first_name})
+        del pending_sell[uid]; add_heat(10); add_pressure(15)
+        bot.send_message(uid, f"✅ نزلت في سوق الناس!\n📦 {step['name']} | {step['cond']} | {price} 🪙", reply_markup=main_menu())
+        for other in list(online_users):
+            if other!=uid:
+                try: bot.send_message(other, f"🏪 عرض جديد!\n📦 {step['name']} | {step['cond']} | {price} 🪙")
+                except: pass
 
-@bot.callback_query_handler(func=lambda c: c.data == "top")
-def top(c):
-    users = sorted(db["users"].items(), key=lambda x: x[1]["rating"], reverse=True)[:5]
-    txt = header("🏆 افضل البايعين 🏆") + "\n"
-    for uid, u in users: txt += f"⭐ {u['rating']} - {u['name']} - {u['sales']} بيعة\n"
-    bot.edit_message_text(txt, c.message.chat.id, c.message.message_id, reply_markup=main_kb(c.from_user.id))
-
-@bot.callback_query_handler(func=lambda c: c.data == "my_orders")
-def my_orders(c):
-    my = [o for o in db["orders"] if o["buyer"] == str(c.from_user.id)]
-    txt = header("📦 طلباتي 📦") + "\n" + ("\n".join([f"{o['item']} - {o['price']}ج - {o['status']}" for o in my]) or "مفيش طلبات")
-    bot.edit_message_text(txt, c.message.chat.id, c.message.message_id, reply_markup=main_kb(c.from_user.id))
-
-@bot.callback_query_handler(func=lambda c: c.data.startswith("chat_"))
-def chat_start(c):
-    other = c.data.split("_")[1]
-    msg = bot.send_message(c.message.chat.id, "ابعت رسالتك 👇")
-    bot.register_next_step_handler(msg, lambda m: do_chat(m, other))
-
-def do_chat(m, other):
-    try:
-        bot.send_message(int(other), f"💬 رسالة جديدة من {m.from_user.first_name}:\n{m.text}\n\nللرد دوس /start وكلمه من السوق")
-        bot.send_message(m.chat.id, "✅ اتبعتت")
-    except: bot.send_message(m.chat.id, "❌ مش عارف ابعتله")
-
-# ===== لوحة الاونر =====
-@bot.callback_query_handler(func=lambda c: c.data == "owner")
-def owner_panel(c):
-    if not is_owner(c.from_user.id): return
-    total_comm = sum([int(o["price"]*COMMISSION) for o in db["orders"] if o["status"]=="done"])
-    kb = InlineKeyboardMarkup(row_width=2)
-    kb.add(
-        InlineKeyboardButton("➕ اشحن لحد ➕", callback_data="owner_add"),
-        InlineKeyboardButton("📊 احصائيات 📊", callback_data="owner_stats"),
-    )
-    kb.add(
-        InlineKeyboardButton("💸 اذاعة 💸", callback_data="owner_broadcast"),
-        InlineKeyboardButton("🔙 رجوع", callback_data="home"),
-    )
-    bot.edit_message_text(f"{header('👑 لوحة الاونر 👑')}\n💰 عمولتك: {total_comm}ج\n👥 اليوزرات: {len(db['users'])}\n📦 البيعات: {len(db['orders'])}", c.message.chat.id, c.message.message_id, reply_markup=kb)
-
-@bot.callback_query_handler(func=lambda c: c.data == "owner_add")
-def owner_add(c):
-    msg = bot.send_message(c.message.chat.id, "ابعت: `ايدي | المبلغ`\nمثال: `123456 | 500`")
-    bot.register_next_step_handler(msg, do_owner_add)
-
-def do_owner_add(m):
-    try:
-        uid, amt = m.text.split("|"); get_user(uid.strip())["balance"] += int(amt.strip()); save()
-        bot.send_message(m.chat.id, f"✅ شحنت {amt}ج لـ {uid}")
-        try: bot.send_message(int(uid.strip()), f"💰 الاونر شحنلك {amt}ج")
-        except: pass
-    except: bot.send_message(m.chat.id, "❌ غلط")
-
-@bot.callback_query_handler(func=lambda c: c.data == "owner_stats")
-def owner_stats(c):
-    total = sum([o["price"] for o in db["orders"] if o["status"]=="done"])
-    bot.answer_callback_query(c.id, f"اجمالي مبيعات: {total}ج | يوزرات: {len(db['users'])}", show_alert=True)
-
-@bot.callback_query_handler(func=lambda c: c.data == "owner_broadcast")
-def owner_bc(c):
-    msg = bot.send_message(c.message.chat.id, "ابعت رسالة الاذاعة 👇")
-    bot.register_next_step_handler(msg, do_bc)
-
-def do_bc(m):
-    for uid in list(db["users"].keys()):
-        try: bot.send_message(int(uid), f"📢 اذاعة من سوق مصر:\n{m.text}")
-        except: pass
-    bot.send_message(m.chat.id, "✅ اتبعتت الاذاعة")
-
-# ===== سيستم اوتوماتيك: تنظيف + تقرير يومي =====
-def auto_system():
-    while True:
-        time.sleep(3600)
-        # تنظيف عروض قديمة
-        for it in db["items"]:
-            if it.get("active"): pass
-        # لو طلب متعلق اكتر من 48 ساعة رجع فلوسه
-        now = time.time()
-        for o in db["orders"]:
-            if o["status"] == "waiting" and now - o.get("time", now) > 48*3600:
-                o["status"] = "refunded"
-                get_user(o["buyer"])["balance"] += o["price"]
-        save()
-
-import threading
-threading.Thread(target=auto_system, daemon=True).start()
-
-from flask import Flask
-import threading
-
-app = Flask(__name__)
-
-@app.route('/')
-def home():
-    return "✅ سوق مصر شغال"
-
-def run_bot():
-    print("✅ البوت اشتغل - سوق مصر")
-    bot.infinity_polling()
-
-threading.Thread(target=run_bot, daemon=True).start()
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 10000))
-    app.run(host="0.0.0.0", port=port)
+print("البوت شغال - اونر 8188263997 - قناة @yuoe80")
+bot.infinity_polling()
