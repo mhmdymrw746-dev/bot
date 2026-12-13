@@ -18,7 +18,6 @@ OWNER_ID = 8188263997
 CHANNEL_ID = "@yuoe80"
 CHANNEL_LINK = "https://t.me/yuoe80"
 
-# ===== CORE =====
 pressure = 0
 heat = 30
 online_users = set()
@@ -30,7 +29,7 @@ user_listings = []
 pending_sell = {}
 banned = set()
 last_daily = {}
-jackpot = 1000  # الجايزة الكبرى بتكبر مع كل خسارة
+jackpot = 1000
 
 MAINTENANCE_TIME = 5 * 60
 CRASH_USERS = 5
@@ -38,22 +37,20 @@ CRASH_USERS = 5
 MARKET = [("🔫 سلاح نادر",100),("🛡️ درع اسطوري",150),("💎 جوهرة",200),("🚗 عربية سباق",500),("🏠 فيلا",1000)]
 BLACK_MARKET = [("☠️ سلاح محظور",300),("👻 قناع مخفي",400),("💣 قنبلة ضغط",250),("🔑 مفتاح السوق الاسود",800),("🧪 مصل تبريد",150)]
 
-# ===== احداث عشوائية مجنونة =====
 EVENTS = [
     ("🌧️ مطر كوينز! كل الاونلاين خدوا 20 كوين", "rain"),
     ("🔥 موجة حرارة! الحرارة زادت 20°", "heat"),
     ("💣 حد رمى قنبلة! الضغط زاد 25%", "boom"),
     ("❄️ نسيم بارد! الحرارة نزلت 20°", "cool"),
     ("👻 شبح سرق 30 كوين من كل واحد!", "ghost"),
-    ("🎁 صندوق طار في الشات! اول واحد يدوس /catch ياخده", "box"),
 ]
 
 def random_event():
+    global heat, pressure
     while True:
-        time.sleep(45) # كل 45 ثانية حدث
+        time.sleep(45)
         if is_maintenance() or len(online_users)==0: continue
         msg, typ = random.choice(EVENTS)
-        global heat, pressure, jackpot
         if typ=="rain":
             for uid in list(online_users): coins[uid]=coins.get(uid,0)+20
         elif typ=="heat": heat=min(100,heat+20)
@@ -61,8 +58,6 @@ def random_event():
         elif typ=="cool": heat=max(30,heat-20)
         elif typ=="ghost":
             for uid in list(online_users): coins[uid]=max(0,coins.get(uid,0)-30)
-        elif typ=="box":
-            pass
         for uid in list(online_users):
             try: bot.send_message(uid, f"🎲 حدث عشوائي!\n{msg}\n{status_text()}")
             except: pass
@@ -141,7 +136,6 @@ def market_kb(is_black=False):
     kb.add(InlineKeyboardButton("🔙 رجوع", callback_data="back"))
     return kb
 
-# ===== اوامر المتعة =====
 @bot.message_handler(commands=['catch'])
 def catch_box(m):
     uid=m.chat.id
@@ -152,20 +146,18 @@ def catch_box(m):
 @bot.message_handler(commands=['steal'])
 def steal_cmd(m):
     uid=m.chat.id
-    if len(online_users)<2: return bot.send_message(uid, "مفيش حد تسرقه، انت لوحدك 😂")
+    if len(online_users)<2: return bot.send_message(uid, "مفيش حد تسرقه")
     victims=[x for x in online_users if x!=uid]
     victim=random.choice(victims)
     if random.random()<0.5:
-        stolen=random.randint(20,100)
-        stolen=min(stolen, coins.get(victim,0))
+        stolen=min(random.randint(20,100), coins.get(victim,0))
         coins[uid]=coins.get(uid,0)+stolen; coins[victim]-=stolen
         bot.send_message(uid, f"🔫 سرقت {stolen} 🪙 من حد!")
         try: bot.send_message(victim, f"😱 حد سرق منك {stolen} 🪙! انتقم بـ /steal")
         except: pass
     else:
-        fine=50
-        coins[uid]=max(0,coins.get(uid,0)-fine)
-        bot.send_message(uid, f"🚔 اتمسكت وانت بتسرق! دفعت غرامة {fine} 🪙 😂")
+        coins[uid]=max(0,coins.get(uid,0)-50)
+        bot.send_message(uid, f"🚔 اتمسكت! -50 🪙")
     add_heat(10); add_pressure(10)
 
 @bot.message_handler(commands=['owner'])
@@ -216,10 +208,11 @@ def start(m):
     online_users.add(uid); coins.setdefault(uid,500); inventory.setdefault(uid,[])
     add_heat(15); add_pressure(20)
     if is_maintenance(): return
-    bot.send_message(uid, f"اهلا بيك في المدينة المولعة 🔥\n{status_text()}\n\n🎲 جرب: /steal - /catch - كازينو", reply_markup=main_menu())
+    bot.send_message(uid, f"اهلا بيك 🔥\n{status_text()}\n\n🎲 جرب: /steal - /catch - كازينو", reply_markup=main_menu())
 
 @bot.callback_query_handler(func=lambda c: True)
 def handle(c):
+    global heat, pressure, jackpot
     uid=c.message.chat.id
     if c.data=="owner_stats":
         if uid!=OWNER_ID: return
@@ -228,7 +221,6 @@ def handle(c):
         if uid!=OWNER_ID: return
         start_maintenance(); return bot.send_message(uid, "🛠️ صيانة يدوي")
     if c.data=="owner_cool":
-        global heat, pressure
         if uid!=OWNER_ID: return
         heat=30; pressure=0; return bot.send_message(uid, "❄️ بردت")
     if c.data=="owner_crash":
@@ -248,16 +240,14 @@ def handle(c):
     add_pressure(20)
     if is_maintenance(): return
 
-    # ===== المتعة =====
     if c.data=="casino":
         kb=InlineKeyboardMarkup()
         kb.add(InlineKeyboardButton("🎰 سلوت - 50 🪙", callback_data="slot"))
-        kb.add(InlineKeyboardButton("🎲 حجر نرد - 30 🪙", callback_data="dice"))
+        kb.add(InlineKeyboardButton("🎲 نرد - 30 🪙", callback_data="dice"))
         kb.add(InlineKeyboardButton("🪙 ملك ولا كتابة - 20 🪙", callback_data="coinflip"))
         kb.add(InlineKeyboardButton("🔙 رجوع", callback_data="back"))
-        bot.send_message(uid, f"🎰 كازينو المدينة\n🎰 الجاكبوت: {jackpot} 🪙\nمعاك: {coins.get(uid,0)} 🪙", reply_markup=kb)
+        bot.send_message(uid, f"🎰 كازينو\n🎰 الجاكبوت: {jackpot} 🪙\nمعاك: {coins.get(uid,0)} 🪙", reply_markup=kb)
     elif c.data=="slot":
-        global jackpot
         if coins.get(uid,0)<50: return bot.send_message(uid, "❌ معكش 50!")
         coins[uid]-=50; jackpot+=50
         symbols=["🍒","🍋","💎","🔥","7️⃣","⭐"]
@@ -276,12 +266,12 @@ def handle(c):
         coins[uid]-=30
         my=random.randint(1,6); botn=random.randint(1,6)
         if my>botn: coins[uid]+=80; bot.send_message(uid, f"🎲 انت {my} - البوت {botn}\n✅ كسبت 80 🪙", reply_markup=main_menu())
-        elif my==botn: coins[uid]+=30; bot.send_message(uid, f"🎲 تعادل {my} - {botn}\nفلوسك رجعت", reply_markup=main_menu())
+        elif my==botn: coins[uid]+=30; bot.send_message(uid, f"🎲 تعادل {my} - {botn}", reply_markup=main_menu())
         else: bot.send_message(uid, f"🎲 انت {my} - البوت {botn}\n❌ خسرت", reply_markup=main_menu())
     elif c.data=="coinflip":
         kb=InlineKeyboardMarkup()
         kb.add(InlineKeyboardButton("👑 ملك", callback_data="flip_king"), InlineKeyboardButton("✍️ كتابة", callback_data="flip_write"))
-        bot.send_message(uid, "🪙 اختار ملك ولا كتابة - 20 🪙", reply_markup=kb)
+        bot.send_message(uid, "🪙 اختار - 20 🪙", reply_markup=kb)
     elif c.data.startswith("flip_"):
         if coins.get(uid,0)<20: return bot.send_message(uid, "❌ معكش 20!")
         coins[uid]-=20
@@ -290,10 +280,10 @@ def handle(c):
         if choice==result: coins[uid]+=50; bot.send_message(uid, f"🪙 طلع {'ملك' if result=='king' else 'كتابة'} ✅ كسبت 50", reply_markup=main_menu())
         else: bot.send_message(uid, f"🪙 طلع {'ملك' if result=='king' else 'كتابة'} ❌ خسرت", reply_markup=main_menu())
     elif c.data=="luck":
-        fortunes=["هتبقى غني النهاردة 💰","حد هيسرقك خلي بالك 🔫","هتكسب الجاكبوت 🎰","السيستم هيقع وانت جوه 😂","هتلاقي حب حياتك في السوق ❤️","هتبقى الاونر قريب 👑"]
+        fortunes=["هتبقى غني النهاردة 💰","حد هيسرقك خلي بالك 🔫","هتكسب الجاكبوت 🎰","السيستم هيقع وانت جوه 😂","هتلاقي حب حياتك ❤️"]
         luck=random.choice(fortunes)
         prize=random.randint(0,50); coins[uid]=coins.get(uid,0)+prize
-        bot.send_message(uid, f"🎲 حظك:\n{luck}\n+{prize} 🪙 هدية", reply_markup=main_menu())
+        bot.send_message(uid, f"🎲 حظك:\n{luck}\n+{prize} 🪙", reply_markup=main_menu())
     elif c.data=="steal":
         if len(online_users)<2: return bot.send_message(uid, "لوحدك!")
         victim=random.choice([x for x in online_users if x!=uid])
@@ -301,7 +291,7 @@ def handle(c):
             stolen=min(random.randint(20,100), coins.get(victim,0))
             coins[uid]=coins.get(uid,0)+stolen; coins[victim]-=stolen
             bot.send_message(uid, f"🔫 سرقت {stolen} 🪙!", reply_markup=main_menu())
-            try: bot.send_message(victim, f"😱 اتسرقت {stolen} 🪙! انتقم /steal")
+            try: bot.send_message(victim, f"😱 اتسرقت {stolen} 🪙!")
             except: pass
         else:
             coins[uid]=max(0,coins.get(uid,0)-50); bot.send_message(uid, "🚔 اتمسكت! -50 🪙", reply_markup=main_menu())
