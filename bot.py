@@ -311,5 +311,21 @@ def auto_system():
 import threading
 threading.Thread(target=auto_system, daemon=True).start()
 
-print("🏪 سوق مصر شغال...")
-bot.infinity_polling()
+from flask import Flask
+import threading
+
+app = Flask(__name__)
+
+@app.route('/')
+def home():
+    return "✅ سوق مصر شغال"
+
+def run_bot():
+    print("✅ البوت اشتغل - سوق مصر")
+    bot.infinity_polling()
+
+threading.Thread(target=run_bot, daemon=True).start()
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 10000))
+    app.run(host="0.0.0.0", port=port)
