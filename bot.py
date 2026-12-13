@@ -5,7 +5,8 @@
 import telebot, json, os, random, time
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-BOT_TOKEN = "حط_توكن_البوت_هنا"
+import os
+TOKEN = os.environ.get("TOKEN")
 OWNER_ID = 8188263997
 CHANNEL = "yuoe80"
 COMMISSION = 0.10
