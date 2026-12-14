@@ -11,8 +11,9 @@ ETISALAT_CASH = "01118093542"
 
 # كل الجروبات لمدة شهر واحد
 GROUPS = {
-    "week": {"name": "شهر 25", "price": 25, "days": 30, "link": "https://t.me/+YphhKkXKawsyNDI0"},
-    "month": {"name": "شهر 75", "price": 75, "days": 30, "link": "https://t.me/+LPllMrbzbGVjMWFk"},
+    "week": {"name": "اسبوع 25", "price": 25, "days": 1, "link": "https://t.me/+YphhKkXKawsyNDI0"},
+    "month": {"name": "شهر 75", "price": 75, "days": 3
+              60, "link": "https://t.me/+LPllMrbzbGVjMWFk"},
     "3months": {"name": "شهر 180", "price": 180, "days": 30, "link": "https://t.me/+VyzpLQcUMSY1YmVk"},
     "year": {"name": "شهر 600", "price": 600, "days": 30, "link": "https://t.me/+GK-WqcUmKREwYmY0"},
     "vip1020": {"name": "شهر 1020 VIP", "price": 1020, "days": 30, "link": "https://t.me/+GK-WqcUmKREwYmY0"},
