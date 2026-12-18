@@ -1,138 +1,85 @@
 
 import os
-import time
 import threading
-import requests
+import telebot
 from flask import Flask
-
-app = Flask(__name__)
+from google import genai
 
 TOKEN = os.getenv("TOKEN")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
-TG = f"https://api.telegram.org/bot{TOKEN}"
+if not TOKEN:
+    raise ValueError("TOKEN is missing")
 
-GEMINI = (
-    "https://generativelanguage.googleapis.com/v1beta/"
-    "models/gemini-2.5-flash:generateContent"
-)
+if not GEMINI_API_KEY:
+    raise ValueError("GEMINI_API_KEY is missing")
+
+bot = telebot.TeleBot(TOKEN)
+app = Flask(__name__)
+
+client = genai.Client(api_key=GEMINI_API_KEY)
+
+MODEL = "gemini-3.8-flash"
 
 @app.route("/")
 def home():
-    return "ODAI AI is Running!"
+    return "ODAI AI is running!", 200
 
-@app.route("/health")
-def health():
-    return {"status": "online"}
+@bot.message_handler(commands=["start"])
+def start(message):
+    bot.reply_to(
+        message,
+        "🤖 أهلاً بك في ODAI AI!\n\n"
+        "أنا مساعدك الذكي، ابعتلي أي سؤال وهرد عليك."
+    )
 
-
-def send(chat_id, text):
+@bot.message_handler(func=lambda message: True)
+def handle_message(message):
     try:
-        requests.post(
-            f"{TG}/sendMessage",
-            json={
-                "chat_id": chat_id,
-                "text": text[:4000]
-            },
-            timeout=30
-        )
-    except Exception as e:
-        print("Telegram Error:", e)
+        text = message.text
 
+        if not text:
+            return
 
-def ask_gemini(text):
-    try:
-        response = requests.post(
-            GEMINI,
-            params={"key": GEMINI_API_KEY},
-            json={
-                "contents": [
-                    {
-                        "role": "user",
-                        "parts": [{"text": text}]
-                    }
-                ]
-            },
-            timeout=60
+        bot.send_chat_action(message.chat.id, "typing")
+
+        response = client.models.generate_content(
+            model=MODEL,
+            contents=text
         )
 
-        data = response.json()
+        answer = response.text
 
-        if response.status_code != 200:
-            print("Gemini Error:", data)
-            return "حصل خطأ في Gemini، حاول تاني."
+        if not answer:
+            bot.reply_to(message, "لم يصلني رد من Gemini، حاول مرة أخرى.")
+            return
 
-        return data["candidates"][0]["content"]["parts"][0]["text"]
-
-    except Exception as e:
-        print("Gemini Error:", e)
-        return "تعذر الحصول على الرد، حاول مرة أخرى."
-
-
-def telegram_bot():
-    if not TOKEN or not GEMINI_API_KEY:
-        print("TOKEN or GEMINI_API_KEY is missing!")
-        return
-
-    try:
-        requests.post(
-            f"{TG}/deleteWebhook",
-            json={"drop_pending_updates": True},
-            timeout=20
-        )
-    except Exception as e:
-        print("Webhook Error:", e)
-
-    offset = None
-    print("ODAI AI Telegram Bot Started!")
-
-    while True:
-        try:
-            response = requests.get(
-                f"{TG}/getUpdates",
-                params={
-                    "timeout": 30,
-                    "offset": offset
-                },
-                timeout=40
+        for i in range(0, len(answer), 4000):
+            bot.send_message(
+                message.chat.id,
+                answer[i:i + 4000]
             )
 
-            data = response.json()
+    except Exception as e:
+        print("Gemini Error:", repr(e))
+        bot.reply_to(
+            message,
+            "⚠️ حصل خطأ أثناء الاتصال بـ Gemini.\n"
+            "راجع المفتاح أو حدود الاستخدام وحاول تاني."
+        )
 
-            if not data.get("ok"):
-                time.sleep(3)
-                continue
-
-            for update in data.get("result", []):
-                offset = update["update_id"] + 1
-
-                msg = update.get("message", {})
-                chat_id = msg.get("chat", {}).get("id")
-                text = msg.get("text", "")
-
-                if not chat_id or not text:
-                    continue
-
-                if text == "/start":
-                    send(chat_id, "أهلاً بك في ODAI AI 🤖")
-                elif text == "/reset":
-                    send(chat_id, "تم بدء محادثة جديدة!")
-                else:
-                    answer = ask_gemini(text)
-                    send(chat_id, answer)
-
-        except Exception as e:
-            print("Polling Error:", e)
-            time.sleep(3)
-
+def run_bot():
+    bot.infinity_polling(
+        skip_pending=True,
+        timeout=30,
+        long_polling_timeout=30
+    )
 
 if __name__ == "__main__":
     threading.Thread(
-        target=telegram_bot,
+        target=run_bot,
         daemon=True
     ).start()
 
-    app.run(
-        host="0.0.0.0",
-        port=int(os.getenv("PORT", 5000))
-    )
+    port = int(os.environ.get("PORT", 10000))
+    app.run(host="0.0.0.0", port=port)
