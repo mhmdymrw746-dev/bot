@@ -1,231 +1,138 @@
-import os, re, time, sqlite3, threading
-from datetime import datetime, timedelta
+
+import os
+import time
+import threading
+import requests
 from flask import Flask
-import telebot
-from telebot.types import ReplyKeyboardMarkup, KeyboardButton, InlineKeyboardMarkup, InlineKeyboardButton
 
-TOKEN = os.getenv("TOKEN", "حط_التوكن_هنا")
-OWNER_ID = 8188263997
-ETISALAT_CASH = "01118093542"
-
-GROUPS = {
-    "week": {"name": "شهر 25", "price": 25, "minutes": 1, "link": "https://t.me/+YphhKkXKawsyNDI0"},
-    "month": {"name": "شهر 75", "price": 75, "minutes": 1, "link": "https://t.me/+LPllMrbzbGVjMWFk"},
-    "3months": {"name": "شهر 180", "price": 180, "minutes": 1, "link": "https://t.me/+VyzpLQcUMSY1YmVk"},
-    "year": {"name": "شهر 600", "price": 600, "minutes": 1, "link": "https://t.me/+GK-WqcUmKREwYmY0"},
-    "vip1020": {"name": "شهر 1020 VIP", "price": 1020, "minutes": 1, "link": "https://t.me/+GK-WqcUmKREwYmY0"},
-}
-
-bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
 
-db = sqlite3.connect("bot.db", check_same_thread=False)
-cur = db.cursor()
-cur.execute("CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY, username TEXT, plan TEXT, start TEXT, end TEXT, status TEXT)")
-cur.execute("CREATE TABLE IF NOT EXISTS payments (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, amount INTEGER, tx_id TEXT UNIQUE, status TEXT, date TEXT)")
-cur.execute("CREATE TABLE IF NOT EXISTS banned (user_id INTEGER PRIMARY KEY, reason TEXT)")
-db.commit()
+TOKEN = os.getenv("TOKEN")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
-def is_admin(uid):
-    return uid == OWNER_ID
+TG = f"https://api.telegram.org/bot{TOKEN}"
 
-def is_banned(uid):
-    cur.execute("SELECT * FROM banned WHERE user_id=?", (uid,))
-    return cur.fetchone() is not None
-
-def main_keyboard(is_admin_user=False):
-    kb = ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
-    kb.add(KeyboardButton("💎 الباقات"), KeyboardButton("💳 طريقة الدفع"))
-    kb.add(KeyboardButton("📸 ابعت صورة"), KeyboardButton("👤 حسابي"))
-    kb.add(KeyboardButton("🎁 احالة"), KeyboardButton("📞 الدعم"))
-    if is_admin_user:
-        kb.add(KeyboardButton("➕ اضافة"), KeyboardButton("➖ طرد"))
-        kb.add(KeyboardButton("⚡ شحن"), KeyboardButton("📣 برودكاست"))
-        kb.add(KeyboardButton("📊 احصائيات"), KeyboardButton("⚙️ اعدادات"))
-    return kb
-
-def plans_keyboard():
-    kb = InlineKeyboardMarkup(row_width=2)
-    kb.add(InlineKeyboardButton("📅 شهر 25ج", callback_data="plan_week"), InlineKeyboardButton("📅 شهر 75ج", callback_data="plan_month"))
-    kb.add(InlineKeyboardButton("📅 شهر 180ج", callback_data="plan_3months"), InlineKeyboardButton("📅 شهر 600ج", callback_data="plan_year"))
-    kb.add(InlineKeyboardButton("👑 شهر 1020ج VIP", callback_data="plan_vip1020"))
-    return kb
-
-def broadcast_keyboard():
-    kb = InlineKeyboardMarkup(row_width=2)
-    kb.add(InlineKeyboardButton("📣 برود للكل", callback_data="bc_all"), InlineKeyboardButton("📣 برود 25", callback_data="bc_week"))
-    kb.add(InlineKeyboardButton("📣 برود 75", callback_data="bc_month"), InlineKeyboardButton("📣 برود 180", callback_data="bc_3months"))
-    kb.add(InlineKeyboardButton("📣 برود 600", callback_data="bc_year"), InlineKeyboardButton("📣 برود 1020", callback_data="bc_vip1020"))
-    kb.add(InlineKeyboardButton("✅ تأكيد الارسال", callback_data="bc_confirm"), InlineKeyboardButton("❌ الغاء", callback_data="bc_cancel"))
-    return kb
-
-def verify_payment_image(file_path, expected_amount):
-    try:
-        import pytesseract
-        from PIL import Image
-        text = pytesseract.image_to_string(Image.open(file_path), lang="ara+eng+fra+deu+spa+tur")
-        has_number = ETISALAT_CASH in text or "1118093542" in text
-        numbers = re.findall(r"\d+", text)
-        has_amount = str(expected_amount) in numbers
-        tx_match = re.search(r"\d{10,}", text)
-        tx_id = tx_match.group(0) if tx_match else f"MANUAL_{int(time.time())}"
-        cur.execute("SELECT * FROM payments WHERE tx_id=?", (tx_id,))
-        if cur.fetchone():
-            return False, "متكررة", None
-        return (has_number and has_amount), text, tx_id
-    except Exception as e:
-        return False, str(e), None
-
-def auto_check_expiry():
-    while True:
-        try:
-            now = datetime.now()
-            cur.execute("SELECT * FROM users WHERE status='active'")
-            for u in cur.fetchall():
-                uid, username, plan, start, end, status = u
-                end_dt = datetime.fromisoformat(end)
-                if now >= end_dt:
-                    cur.execute("UPDATE users SET status='expired' WHERE user_id=?", (uid,))
-                    db.commit()
-                    try:
-                        bot.send_message(uid, "❌ باقتك خلصت، جدد عشان ترجع الجروب.")
-                    except:
-                        pass
-            time.sleep(10)
-        except:
-            time.sleep(10)
-
-def auto_backup():
-    while True:
-        time.sleep(43200)
-        try:
-            import shutil
-            shutil.copy("bot.db", f"backup_{int(time.time())}.db")
-            bot.send_message(OWNER_ID, "✅ تم عمل نسخة احتياطية لوحدها")
-        except:
-            pass
-
-@bot.message_handler(commands=["start"])
-def start(m):
-    if is_banned(m.from_user.id):
-        bot.send_message(m.chat.id, "🚫 انت محظور")
-        return
-    bot.send_message(m.chat.id, f"👋 اهلا {m.from_user.first_name}\n💎 كل الباقات لمدة دقيقة\n⚡ البوت بيضيفك لوحده بعد الدفع", reply_markup=main_keyboard(is_admin(m.from_user.id)))
-
-@bot.message_handler(func=lambda m: m.text == "💎 الباقات")
-def show_plans(m):
-    bot.send_message(m.chat.id, "💎 اختار باقتك - كلها لمدة دقيقة:", reply_markup=plans_keyboard())
-
-@bot.message_handler(func=lambda m: m.text == "💳 طريقة الدفع")
-def pay_info(m):
-    bot.send_message(m.chat.id, f"💳 ادفع على اتصالات كاش:\n`{ETISALAT_CASH}`\n\nبعد الدفع دوس 📸 ابعت صورة", parse_mode="Markdown")
-
-@bot.message_handler(func=lambda m: m.text == "👤 حسابي")
-def my_acc(m):
-    cur.execute("SELECT * FROM users WHERE user_id=?", (m.from_user.id,))
-    u = cur.fetchone()
-    if not u:
-        bot.send_message(m.chat.id, "❌ معندكش اشتراك")
-        return
-    bot.send_message(m.chat.id, f"👤 حسابك:\nالباقة: {u[2]}\nينتهي: {u[4]}\nالحالة: {u[5]}")
-
-@bot.message_handler(func=lambda m: m.text == "📣 برودكاست" and is_admin(m.from_user.id))
-def bc_menu(m):
-    bot.send_message(m.chat.id, "📣 اختار هتبعت لمين:", reply_markup=broadcast_keyboard())
-
-@bot.message_handler(func=lambda m: m.text == "📊 احصائيات" and is_admin(m.from_user.id))
-def stats(m):
-    cur.execute("SELECT COUNT(*) FROM users WHERE status='active'")
-    active = cur.fetchone()[0]
-    cur.execute("SELECT COUNT(*) FROM payments WHERE status='approved'")
-    total_pay = cur.fetchone()[0]
-    bot.send_message(m.chat.id, f"📊 الاحصائيات:\n👥 نشط: {active}\n💰 عمليات ناجحة: {total_pay}")
-
-@bot.message_handler(func=lambda m: m.text and m.text.startswith("اضف ") and is_admin(m.from_user.id))
-def do_add(m):
-    try:
-        _, uid, plan = m.text.split()
-        uid = int(uid)
-        g = GROUPS[plan]
-        now = datetime.now()
-        end = now + timedelta(minutes=g["minutes"])
-        cur.execute("INSERT OR REPLACE INTO users VALUES (?,?,?,?,?,?)", (uid, "", plan, now.isoformat(), end.isoformat(), "active"))
-        db.commit()
-        bot.send_message(m.chat.id, f"✅ تمت اضافة {uid} - {g['name']}\n🔗 {g['link']}")
-        bot.send_message(uid, f"✅ تمت اضافتك لجروب {g['name']}\n🔗 {g['link']}")
-    except:
-        bot.send_message(m.chat.id, "❌ الصيغة غلط")
-
-@bot.message_handler(func=lambda m: m.text and m.text.startswith("اشحن ") and is_admin(m.from_user.id))
-def do_charge(m):
-    try:
-        _, uid, plan = m.text.split()
-        uid = int(uid)
-        g = GROUPS[plan]
-        now = datetime.now()
-        end = now + timedelta(minutes=g["minutes"])
-        cur.execute("INSERT OR REPLACE INTO users VALUES (?,?,?,?,?,?)", (uid, "", plan, now.isoformat(), end.isoformat(), "active"))
-        db.commit()
-        bot.send_message(m.chat.id, f"⚡ تم شحن {uid} باقة {g['name']}")
-    except:
-        bot.send_message(m.chat.id, "❌ الصيغة غلط")
-
-@bot.message_handler(func=lambda m: m.text and m.text.startswith("اطرد ") and is_admin(m.from_user.id))
-def do_kick(m):
-    try:
-        uid = int(m.text.split()[1])
-        cur.execute("UPDATE users SET status='kicked' WHERE user_id=?", (uid,))
-        db.commit()
-        bot.send_message(m.chat.id, f"➖ تم طرد {uid}")
-    except:
-        bot.send_message(m.chat.id, "❌ الصيغة غلط")
-
-@bot.callback_query_handler(func=lambda c: c.data.startswith("plan_"))
-def choose_plan(c):
-    plan = c.data.replace("plan_", "")
-    g = GROUPS[plan]
-    bot.answer_callback_query(c.id)
-    bot.send_message(c.message.chat.id, f"💳 باقة {g['name']} - {g['price']} جنيه - لمدة دقيقة\n\nادفع على: `{ETISALAT_CASH}`\n\nبعد الدفع ابعت صورة التحويل هنا", parse_mode="Markdown")
-
-@bot.message_handler(content_types=["photo"])
-def handle_photo(m):
-    if is_banned(m.from_user.id):
-        return
-    bot.send_message(m.chat.id, "⏳ جاري التحقق من الصورة...")
-    file_info = bot.get_file(m.photo[-1].file_id)
-    downloaded = bot.download_file(file_info.file_path)
-    path = f"pay_{m.from_user.id}_{int(time.time())}.jpg"
-    open(path, "wb").write(downloaded)
-    found = None
-    for plan_key, g in GROUPS.items():
-        ok, text, tx_id = verify_payment_image(path, g["price"])
-        if ok:
-            found = (plan_key, g, tx_id)
-            break
-    if found:
-        plan_key, g, tx_id = found
-        now = datetime.now()
-        end = now + timedelta(minutes=g["minutes"])
-        cur.execute("INSERT OR REPLACE INTO users VALUES (?,?,?,?,?,?)", (m.from_user.id, m.from_user.username or "", plan_key, now.isoformat(), end.isoformat(), "active"))
-        cur.execute("INSERT INTO payments (user_id, amount, tx_id, status, date) VALUES (?,?,?,?,?)", (m.from_user.id, g["price"], tx_id, "approved", now.isoformat()))
-        db.commit()
-        bot.send_message(m.chat.id, f"✅ تم قبول الدفع!\n💎 باقتك: {g['name']}\n🔗 ادخل الجروب: {g['link']}\n⏰ تنتهي بعد دقيقة: {end.strftime('%H:%M:%S')}")
-        bot.send_message(OWNER_ID, f"💰 دفع جديد:\n👤 {m.from_user.first_name} (@{m.from_user.username})\n💎 {g['name']} - {g['price']}ج\n🧾 عملية: {tx_id}")
-    else:
-        bot.send_message(m.chat.id, "⚠️ الصورة مش واضحة او المبلغ غلط، اتبعتت للادمن للمراجعة.")
-        bot.send_photo(OWNER_ID, open(path, "rb"), caption=f"⚠️ مراجعة دفع\n👤 {m.from_user.id} - @{m.from_user.username}")
+GEMINI = (
+    "https://generativelanguage.googleapis.com/v1beta/"
+    "models/gemini-2.5-flash:generateContent"
+)
 
 @app.route("/")
 def home():
-    return "Bot is Running ✅"
+    return "ODAI AI is Running!"
 
 @app.route("/health")
 def health():
-    return {"status": "ok"}
+    return {"status": "online"}
 
-threading.Thread(target=auto_check_expiry, daemon=True).start()
-threading.Thread(target=auto_backup, daemon=True).start()
+
+def send(chat_id, text):
+    try:
+        requests.post(
+            f"{TG}/sendMessage",
+            json={
+                "chat_id": chat_id,
+                "text": text[:4000]
+            },
+            timeout=30
+        )
+    except Exception as e:
+        print("Telegram Error:", e)
+
+
+def ask_gemini(text):
+    try:
+        response = requests.post(
+            GEMINI,
+            params={"key": GEMINI_API_KEY},
+            json={
+                "contents": [
+                    {
+                        "role": "user",
+                        "parts": [{"text": text}]
+                    }
+                ]
+            },
+            timeout=60
+        )
+
+        data = response.json()
+
+        if response.status_code != 200:
+            print("Gemini Error:", data)
+            return "حصل خطأ في Gemini، حاول تاني."
+
+        return data["candidates"][0]["content"]["parts"][0]["text"]
+
+    except Exception as e:
+        print("Gemini Error:", e)
+        return "تعذر الحصول على الرد، حاول مرة أخرى."
+
+
+def telegram_bot():
+    if not TOKEN or not GEMINI_API_KEY:
+        print("TOKEN or GEMINI_API_KEY is missing!")
+        return
+
+    try:
+        requests.post(
+            f"{TG}/deleteWebhook",
+            json={"drop_pending_updates": True},
+            timeout=20
+        )
+    except Exception as e:
+        print("Webhook Error:", e)
+
+    offset = None
+    print("ODAI AI Telegram Bot Started!")
+
+    while True:
+        try:
+            response = requests.get(
+                f"{TG}/getUpdates",
+                params={
+                    "timeout": 30,
+                    "offset": offset
+                },
+                timeout=40
+            )
+
+            data = response.json()
+
+            if not data.get("ok"):
+                time.sleep(3)
+                continue
+
+            for update in data.get("result", []):
+                offset = update["update_id"] + 1
+
+                msg = update.get("message", {})
+                chat_id = msg.get("chat", {}).get("id")
+                text = msg.get("text", "")
+
+                if not chat_id or not text:
+                    continue
+
+                if text == "/start":
+                    send(chat_id, "أهلاً بك في ODAI AI 🤖")
+                elif text == "/reset":
+                    send(chat_id, "تم بدء محادثة جديدة!")
+                else:
+                    answer = ask_gemini(text)
+                    send(chat_id, answer)
+
+        except Exception as e:
+            print("Polling Error:", e)
+            time.sleep(3)
+
 
 if __name__ == "__main__":
-    threading.Thread(target=lambda: bot.infinity_polling(), daemon=True).start()
-    app.run(host="0.0.0.0", port=5000)
+    threading.Thread(
+        target=telegram_bot,
+        daemon=True
+    ).start()
+
+    app.run(
+        host="0.0.0.0",
+        port=int(os.getenv("PORT", 5000))
+    )
