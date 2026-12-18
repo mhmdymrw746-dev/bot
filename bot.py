@@ -16,8 +16,7 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
 OWNER_ID = "8188263997"
 WHATSAPP = "201118093542"
-MODEL = "gemini-3.8-flash"
-
+MODEL = "gemini-3.5-flash-lite"
 if not TOKEN or not GEMINI_API_KEY:
     raise ValueError("TOKEN or GEMINI_API_KEY is missing")
 
