@@ -1,30 +1,43 @@
 
 import os
+import time
 import threading
 import telebot
 from flask import Flask
-from google import genai
-from telebot.types import (
-    ReplyKeyboardMarkup,
-    KeyboardButton,
-    InlineKeyboardMarkup,
-    InlineKeyboardButton
-)
+from groq import Groq
+from telebot.types import ReplyKeyboardMarkup, KeyboardButton, InlineKeyboardMarkup, InlineKeyboardButton
 
+# ========== SETTINGS ==========
 TOKEN = os.getenv("TOKEN")
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 
 OWNER_ID = "8188263997"
 WHATSAPP = "201118093542"
-MODEL = "gemini-3.5-flash-lite"
-if not TOKEN or not GEMINI_API_KEY:
-    raise ValueError("TOKEN or GEMINI_API_KEY is missing")
+MODEL = os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")
+
+if not TOKEN:
+    raise ValueError("TOKEN is missing")
+
+if not GROQ_API_KEY:
+    raise ValueError("GROQ_API_KEY is missing")
 
 bot = telebot.TeleBot(TOKEN, threaded=True, num_threads=8)
-client = genai.Client(api_key=GEMINI_API_KEY)
-
+client = Groq(api_key=GROQ_API_KEY, timeout=35, max_retries=2)
 app = Flask(__name__)
 
+# حفظ آخر رسائل المحادثة لكل مستخدم
+histories = {}
+history_lock = threading.Lock()
+
+SYSTEM_PROMPT = """
+أنت ODAI AI، مساعد ذكاء اصطناعي عربي.
+تحدث مع المستخدم بأسلوب ودود وواضح.
+افهم اللهجة المصرية والعربية.
+ساعد في الأسئلة والبرمجة والكتابة والتعلم.
+لا تدّعِ أنك المطور أو أنك شخص حقيقي.
+"""
+
+# ========== KEYBOARD ==========
 def main_keyboard():
     keyboard = ReplyKeyboardMarkup(
         resize_keyboard=True,
@@ -38,36 +51,42 @@ def main_keyboard():
         KeyboardButton("ℹ️ معلومات البوت"),
         KeyboardButton("📱 واتساب")
     )
+    keyboard.add(
+        KeyboardButton("🧹 مسح المحادثة")
+    )
     return keyboard
 
 
+# ========== FLASK ==========
 @app.route("/")
 def home():
-    return "ODAI AI is running!", 200
-
+    return "ODAI AI is ONLINE", 200
 
 @app.route("/health")
 def health():
-    return {"status": "online"}, 200
+    return {"status": "online", "bot": "ODAI AI"}, 200
 
 
+# ========== START ==========
 @bot.message_handler(commands=["start", "menu"])
 def start(message):
     bot.send_message(
         message.chat.id,
-        "🤖 أهلاً بك في ODAI AI\n\n"
-        "أنا مساعدك الذكي، أقدر أساعدك في الأسئلة "
-        "والبرمجة والكتابة والمعلومات العامة.\n\n"
-        "👇 اختار من الأزرار وابدأ!",
+        "🤖 أهلاً بك في ODAI AI!\n\n"
+        "⚡ مساعدك الذكي متاح لمساعدتك.\n"
+        "💬 اسأل أي سؤال وابدأ المحادثة.\n\n"
+        "اختار من الأزرار الموجودة بالأسفل 👇",
         reply_markup=main_keyboard()
     )
 
 
+# ========== BUTTONS ==========
 @bot.message_handler(func=lambda m: m.text == "🚀 بدء المحادثة")
 def begin(message):
     bot.reply_to(
         message,
-        "🚀 المحادثة بدأت!\nابعت سؤالك وأنا هساعدك."
+        "🚀 المحادثة بدأت!\nابعت سؤالك وأنا معاك.",
+        reply_markup=main_keyboard()
     )
 
 
@@ -77,16 +96,15 @@ def developer(message):
     keyboard.add(
         InlineKeyboardButton(
             "📱 تواصل عبر واتساب",
-            url=f"https://wa.me/{WHATSAPP}"
+            url="https://wa.me/" + WHATSAPP
         )
     )
 
     bot.send_message(
         message.chat.id,
-        "👑 معلومات المطور\n\n"
-        f"🆔 Owner ID: {OWNER_ID}\n"
-        "📞 واتساب: 01118093542\n"
-        "🤖 المطور الرسمي لبوت ODAI AI",
+        "👑 مطور ODAI AI\n\n"
+        "🆔 Owner ID: " + OWNER_ID + "\n"
+        "📞 واتساب: 01118093542",
         reply_markup=keyboard
     )
 
@@ -97,66 +115,97 @@ def whatsapp(message):
     keyboard.add(
         InlineKeyboardButton(
             "فتح واتساب",
-            url=f"https://wa.me/{WHATSAPP}"
+            url="https://wa.me/" + WHATSAPP
         )
     )
     bot.send_message(
         message.chat.id,
-        "📱 للتواصل مع المطور اضغط هنا:",
+        "📱 اضغط للتواصل مع المطور:",
         reply_markup=keyboard
     )
 
 
 @bot.message_handler(func=lambda m: m.text == "ℹ️ معلومات البوت")
-def information(message):
+def info(message):
     bot.send_message(
         message.chat.id,
         "🤖 ODAI AI\n\n"
-        "⚡ مدعوم بالذكاء الاصطناعي Gemini\n"
+        "⚡ يعمل بواسطة Groq AI\n"
         "💬 محادثة ذكية\n"
-        "🚀 ردود سريعة\n"
+        "🚀 استجابة سريعة\n"
+        "🧠 يتذكر سياق آخر الرسائل\n"
         "👑 المطور: ODAI"
     )
 
 
+@bot.message_handler(func=lambda m: m.text == "🧹 مسح المحادثة")
+def clear_history(message):
+    with history_lock:
+        histories.pop(message.chat.id, None)
+
+    bot.reply_to(message, "🧹 تم مسح سياق المحادثة!")
+
+
+# ========== AI CHAT ==========
 @bot.message_handler(content_types=["text"])
 def chat(message):
+    question = (message.text or "").strip()
+
+    if not question:
+        return
+
+    chat_id = message.chat.id
+
     try:
-        question = message.text.strip()
+        bot.send_chat_action(chat_id, "typing")
 
-        if not question:
-            return
+        with history_lock:
+            history = histories.get(chat_id, []).copy()
 
-        bot.send_chat_action(message.chat.id, "typing")
+        messages = [
+            {"role": "system", "content": SYSTEM_PROMPT}
+        ] + history + [
+            {"role": "user", "content": question}
+        ]
 
-        response = client.models.generate_content(
+        response = client.chat.completions.create(
             model=MODEL,
-            contents=question
+            messages=messages,
+            max_completion_tokens=1500
         )
 
-        answer = response.text
+        answer = response.choices[0].message.content
 
         if not answer:
             bot.reply_to(message, "لم يصل رد، حاول مرة أخرى.")
             return
 
-        for start_index in range(0, len(answer), 4000):
+        with history_lock:
+            new_history = history + [
+                {"role": "user", "content": question},
+                {"role": "assistant", "content": answer}
+            ]
+            histories[chat_id] = new_history[-12:]
+
+        for index in range(0, len(answer), 4000):
             bot.send_message(
-                message.chat.id,
-                answer[start_index:start_index + 4000]
+                chat_id,
+                answer[index:index + 4000]
             )
 
     except Exception as error:
-        print("AI ERROR:", repr(error))
+        print("GROQ ERROR:", type(error).__name__, str(error))
+
         bot.reply_to(
             message,
-            "⚠️ حصل خطأ في الاتصال بالذكاء الاصطناعي.\n"
+            "⚠️ حصل خطأ مؤقت في الاتصال.\n"
             "حاول مرة أخرى بعد قليل."
         )
 
 
+# ========== RUN ==========
 def run_bot():
-    print("ODAI AI Telegram Bot Started!")
+    print("ODAI AI started successfully!")
     bot.infinity_polling(
         skip_pending=True,
         timeout=20,
