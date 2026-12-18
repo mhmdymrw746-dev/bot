@@ -4,76 +4,166 @@ import threading
 import telebot
 from flask import Flask
 from google import genai
+from telebot.types import (
+    ReplyKeyboardMarkup,
+    KeyboardButton,
+    InlineKeyboardMarkup,
+    InlineKeyboardButton
+)
 
 TOKEN = os.getenv("TOKEN")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
-if not TOKEN:
-    raise ValueError("TOKEN is missing")
+OWNER_ID = "8188263997"
+WHATSAPP = "201118093542"
+MODEL = "gemini-3.8-flash"
 
-if not GEMINI_API_KEY:
-    raise ValueError("GEMINI_API_KEY is missing")
+if not TOKEN or not GEMINI_API_KEY:
+    raise ValueError("TOKEN or GEMINI_API_KEY is missing")
 
-bot = telebot.TeleBot(TOKEN)
-app = Flask(__name__)
-
+bot = telebot.TeleBot(TOKEN, threaded=True, num_threads=8)
 client = genai.Client(api_key=GEMINI_API_KEY)
 
-MODEL = "gemini-3.8-flash"
+app = Flask(__name__)
+
+def main_keyboard():
+    keyboard = ReplyKeyboardMarkup(
+        resize_keyboard=True,
+        row_width=2
+    )
+    keyboard.add(
+        KeyboardButton("🚀 بدء المحادثة"),
+        KeyboardButton("👑 المطور")
+    )
+    keyboard.add(
+        KeyboardButton("ℹ️ معلومات البوت"),
+        KeyboardButton("📱 واتساب")
+    )
+    return keyboard
+
 
 @app.route("/")
 def home():
     return "ODAI AI is running!", 200
 
-@bot.message_handler(commands=["start"])
+
+@app.route("/health")
+def health():
+    return {"status": "online"}, 200
+
+
+@bot.message_handler(commands=["start", "menu"])
 def start(message):
-    bot.reply_to(
-        message,
-        "🤖 أهلاً بك في ODAI AI!\n\n"
-        "أنا مساعدك الذكي، ابعتلي أي سؤال وهرد عليك."
+    bot.send_message(
+        message.chat.id,
+        "🤖 أهلاً بك في ODAI AI\n\n"
+        "أنا مساعدك الذكي، أقدر أساعدك في الأسئلة "
+        "والبرمجة والكتابة والمعلومات العامة.\n\n"
+        "👇 اختار من الأزرار وابدأ!",
+        reply_markup=main_keyboard()
     )
 
-@bot.message_handler(func=lambda message: True)
-def handle_message(message):
-    try:
-        text = message.text
 
-        if not text:
+@bot.message_handler(func=lambda m: m.text == "🚀 بدء المحادثة")
+def begin(message):
+    bot.reply_to(
+        message,
+        "🚀 المحادثة بدأت!\nابعت سؤالك وأنا هساعدك."
+    )
+
+
+@bot.message_handler(func=lambda m: m.text == "👑 المطور")
+def developer(message):
+    keyboard = InlineKeyboardMarkup()
+    keyboard.add(
+        InlineKeyboardButton(
+            "📱 تواصل عبر واتساب",
+            url=f"https://wa.me/{WHATSAPP}"
+        )
+    )
+
+    bot.send_message(
+        message.chat.id,
+        "👑 معلومات المطور\n\n"
+        f"🆔 Owner ID: {OWNER_ID}\n"
+        "📞 واتساب: 01118093542\n"
+        "🤖 المطور الرسمي لبوت ODAI AI",
+        reply_markup=keyboard
+    )
+
+
+@bot.message_handler(func=lambda m: m.text == "📱 واتساب")
+def whatsapp(message):
+    keyboard = InlineKeyboardMarkup()
+    keyboard.add(
+        InlineKeyboardButton(
+            "فتح واتساب",
+            url=f"https://wa.me/{WHATSAPP}"
+        )
+    )
+    bot.send_message(
+        message.chat.id,
+        "📱 للتواصل مع المطور اضغط هنا:",
+        reply_markup=keyboard
+    )
+
+
+@bot.message_handler(func=lambda m: m.text == "ℹ️ معلومات البوت")
+def information(message):
+    bot.send_message(
+        message.chat.id,
+        "🤖 ODAI AI\n\n"
+        "⚡ مدعوم بالذكاء الاصطناعي Gemini\n"
+        "💬 محادثة ذكية\n"
+        "🚀 ردود سريعة\n"
+        "👑 المطور: ODAI"
+    )
+
+
+@bot.message_handler(content_types=["text"])
+def chat(message):
+    try:
+        question = message.text.strip()
+
+        if not question:
             return
 
         bot.send_chat_action(message.chat.id, "typing")
 
         response = client.models.generate_content(
             model=MODEL,
-            contents=text
+            contents=question
         )
 
         answer = response.text
 
         if not answer:
-            bot.reply_to(message, "لم يصلني رد من Gemini، حاول مرة أخرى.")
+            bot.reply_to(message, "لم يصل رد، حاول مرة أخرى.")
             return
 
-        for i in range(0, len(answer), 4000):
+        for start_index in range(0, len(answer), 4000):
             bot.send_message(
                 message.chat.id,
-                answer[i:i + 4000]
+                answer[start_index:start_index + 4000]
             )
 
-    except Exception as e:
-        print("Gemini Error:", repr(e))
+    except Exception as error:
+        print("AI ERROR:", repr(error))
         bot.reply_to(
             message,
-            "⚠️ حصل خطأ أثناء الاتصال بـ Gemini.\n"
-            "راجع المفتاح أو حدود الاستخدام وحاول تاني."
+            "⚠️ حصل خطأ في الاتصال بالذكاء الاصطناعي.\n"
+            "حاول مرة أخرى بعد قليل."
         )
 
+
 def run_bot():
+    print("ODAI AI Telegram Bot Started!")
     bot.infinity_polling(
         skip_pending=True,
-        timeout=30,
-        long_polling_timeout=30
+        timeout=20,
+        long_polling_timeout=20
     )
+
 
 if __name__ == "__main__":
     threading.Thread(
@@ -81,5 +171,7 @@ if __name__ == "__main__":
         daemon=True
     ).start()
 
-    port = int(os.environ.get("PORT", 10000))
-    app.run(host="0.0.0.0", port=port)
+    app.run(
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 10000))
+    )
