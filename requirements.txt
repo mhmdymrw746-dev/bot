@@ -1,4 +1,4 @@
 
-Flask
-pyTelegramBotAPI
-groq
+pyTelegramBotAPI>=4.20,<5
+Flask>=3.0,<4
+requests>=2.31,<3
