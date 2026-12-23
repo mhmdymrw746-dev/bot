@@ -2,592 +2,368 @@
 import os
 import time
 import sqlite3
-import logging
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from contextlib import contextmanager
 
 import requests
 import telebot
 from telebot import types
-from flask import Flask, jsonify
+from flask import Flask
 
-# =========================
-# ODAI AI CONFIG
-# =========================
-
-APP_NAME = "ODAI AI"
-CURRENT_VERSION = "0.1.0"
+# ==========================================
+# ODAI AI V2.1
+# ==========================================
 
 TOKEN = os.getenv("TOKEN", "").strip()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+OWNER_ID = int(os.getenv("OWNER_ID", "8188263997"))
 
-GROQ_MODEL = os.getenv(
-    "GROQ_MODEL",
-    "openai/gpt-oss-20b"
-)
+PAYMENT_NUMBER = "01118093542"
+PLUS_PRICE = 50
+PLUS_DAYS = 30
 
-OWNER_ID_RAW = os.getenv("OWNER_ID", "").strip()
-OWNER_ID = int(OWNER_ID_RAW) if OWNER_ID_RAW.isdigit() else None
+CURRENT_VERSION = "2.1"
 
-GITHUB_REPO = os.getenv(
-    "GITHUB_REPO",
-    "mhmdymrw746-dev/bot"
-)
+# عدد الرسائل لكل إصدار
+FREE_LIMITS = {
+    "2.0": 5,
+    "2.1": 7,
+    "2.2": 10,
+    "2.3": 12,
+    "3.0": 15
+}
 
-DB_PATH = os.getenv("DB_PATH", "odai_data.sqlite3")
+PLUS_LIMITS = {
+    "2.0": 100,
+    "2.1": 100,
+    "2.2": 120,
+    "2.3": 150,
+    "3.0": 200
+}
+
+FREE_DAILY_LIMIT = FREE_LIMITS[CURRENT_VERSION]
+PLUS_DAILY_LIMIT = PLUS_LIMITS[CURRENT_VERSION]
+
+DB_PATH = os.getenv("DB_PATH", "odai_ai.db")
+PORT = int(os.getenv("PORT", "10000"))
 
 if not TOKEN:
-    raise RuntimeError("Missing TOKEN")
+    raise RuntimeError("TOKEN is missing")
 
-if not GROQ_API_KEY:
-    raise RuntimeError("Missing GROQ_API_KEY")
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(message)s"
-)
-
-log = logging.getLogger("odai")
-
-bot = telebot.TeleBot(
-    TOKEN,
-    threaded=True
-)
-
+bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
-db_lock = threading.RLock()
 
-SYSTEM_PROMPT = """
-أنت ODAI AI، مساعد ذكي بيتكلم باللهجة المصرية.
-
-قواعدك:
-- اتكلم مصري طبيعي.
-- ادخل في الموضوع دغري.
-- اختصر من غير حشو.
-- استخدم أسلوب واضح ومحترم.
-- لو المستخدم طلب شرح بالتفصيل، اشرح.
-- لو السؤال محتاج خطوات، رتبها.
-- لا تخترع معلومات.
-- لا تطلب كلمات سر أو مفاتيح API.
-"""
-
-# =========================
-# ROADMAP - 15 RELEASES
-# =========================
-
-ROADMAP = [
-    {
-        "version": "0.1.0",
-        "date": "2026-12-23",
-        "features": [
-            "اللهجة المصرية",
-            "الرد المباشر",
-            "الردود المختصرة",
-            "القائمة الرئيسية",
-            "محادثة جديدة",
-            "حفظ المحادثات",
-            "استرجاع المحادثات",
-            "مسح المحادثة",
-            "أمر المساعدة",
-            "معالجة أخطاء الاتصال"
-        ]
-    },
-    {
-        "version": "0.2.0",
-        "date": "2026-12-26",
-        "features": [
-            "تلخيص المحادثات",
-            "اختيار طول الرد",
-            "عداد الرسائل",
-            "عرض الإصدار",
-            "زر المطور",
-            "رسالة ترحيب جديدة",
-            "حفظ تفضيلات المستخدم",
-            "منع الرسائل الفارغة",
-            "تقسيم الردود الطويلة",
-            "تحسين التنسيق"
-        ]
-    },
-    {
-        "version": "0.3.0",
-        "date": "2026-12-29",
-        "features": [
-            "البحث في المحادثات",
-            "تصدير المحادثات",
-            "حذف المحادثات",
-            "تسمية المحادثات",
-            "عرض آخر نشاط",
-            "إحصائيات المستخدم",
-            "اختيار أسلوب الرد",
-            "إعادة المحاولة",
-            "ضبط مهلة الاتصال",
-            "رسائل حالة واضحة"
-        ]
-    },
-    {
-        "version": "0.4.0",
-        "date": "2027-01-01",
-        "features": [
-            "وضع البرمجة",
-            "شرح أخطاء الأكواد",
-            "تنسيق الأكواد",
-            "أمثلة تعليمية",
-            "وضع الدراسة",
-            "تلخيص الدروس",
-            "أسئلة تدريبية",
-            "ترجمة النصوص",
-            "تصحيح الكتابة",
-            "اختصارات الأوامر"
-        ]
-    },
-    {
-        "version": "0.5.0",
-        "date": "2027-01-04",
-        "features": [
-            "إعدادات شخصية",
-            "التحكم في حفظ السياق",
-            "اختيار الرد المختصر",
-            "اختيار الرد المفصل",
-            "إعادة ضبط الإعدادات",
-            "رسالة الخصوصية",
-            "تحديد حجم السياق",
-            "حماية المدخلات الكبيرة",
-            "تسجيل الأخطاء",
-            "تحسين قاعدة البيانات"
-        ]
-    },
-    {
-        "version": "0.6.0",
-        "date": "2027-01-07",
-        "features": [
-            "لوحة إحصائيات المطور",
-            "عدد المستخدمين",
-            "عدد الرسائل",
-            "عدد المحادثات",
-            "فحص Groq",
-            "فحص Telegram",
-            "سجل الأخطاء",
-            "وقت تشغيل الخدمة",
-            "حالة قاعدة البيانات",
-            "أمر الصيانة"
-        ]
-    },
-    {
-        "version": "0.7.0",
-        "date": "2027-01-10",
-        "features": [
-            "أزرار تنقل محسنة",
-            "قائمة إعدادات تفاعلية",
-            "تأكيد قبل الحذف",
-            "زر الرجوع",
-            "رسائل أخطاء مفهومة",
-            "تحسين أول استخدام",
-            "تلميحات الأوامر",
-            "قياس زمن الاستجابة",
-            "قياس زمن Groq",
-            "تحسين التعامل مع الضغط"
-        ]
-    },
-    {
-        "version": "0.8.0",
-        "date": "2027-01-13",
-        "features": [
-            "العصف الذهني",
-            "توليد أفكار المشاريع",
-            "مساعد الكتابة",
-            "تحسين الصياغة",
-            "إنشاء قوائم المهام",
-            "تقسيم الأهداف",
-            "مساعد التخطيط",
-            "تلخيص النصوص الطويلة",
-            "استخراج المهام",
-            "قوالب جاهزة"
-        ]
-    },
-    {
-        "version": "0.9.0",
-        "date": "2027-01-16",
-        "features": [
-            "إدارة الجلسات",
-            "أرشفة المحادثات",
-            "استعادة الأرشيف",
-            "تسمية المحادثات",
-            "عرض المحادثات بالتاريخ",
-            "تنظيف المحادثات القديمة",
-            "نسخ الردود",
-            "تنسيق النصوص",
-            "حماية تنسيق HTML",
-            "تحسين حدود Telegram"
-        ]
-    },
-    {
-        "version": "0.10.0",
-        "date": "2027-01-19",
-        "features": [
-            "وضع الأسئلة والأجوبة",
-            "شرح خطوة بخطوة",
-            "مقارنة الأفكار",
-            "تحليل النصوص",
-            "ملخص تنفيذي",
-            "تحويل النقاط إلى فقرات",
-            "اقتراح العناوين",
-            "كتابة الرسائل",
-            "وصف المنتجات",
-            "مراجعة لغوية"
-        ]
-    },
-    {
-        "version": "0.11.0",
-        "date": "2027-01-22",
-        "features": [
-            "إدارة صلاحيات المطور",
-            "المستخدمون النشطون",
-            "إدارة الحظر",
-            "إلغاء الحظر",
-            "حدود الاستخدام",
-            "إحصائيات يومية",
-            "إحصائيات أسبوعية",
-            "سجل الأحداث",
-            "نسخ احتياطي",
-            "فحص النسخة الاحتياطية"
-        ]
-    },
-    {
-        "version": "0.12.0",
-        "date": "2027-01-25",
-        "features": [
-            "مساعدة موسعة",
-            "شرح الأزرار",
-            "أمثلة الاستخدام",
-            "اختصارات المطور",
-            "تحسين رسائل الانتظار",
-            "إعادة المحاولة الذكية",
-            "معالجة انقطاع الشبكة",
-            "تسجيل أخطاء API",
-            "تقليل استهلاك السياق",
-            "تحسين سرعة الرد"
-        ]
-    },
-    {
-        "version": "0.13.0",
-        "date": "2027-01-28",
-        "features": [
-            "تصدير بيانات المستخدم",
-            "حذف بيانات المستخدم",
-            "أمر الخصوصية",
-            "توضيح البيانات المحفوظة",
-            "تأكيد العمليات الحساسة",
-            "تحديد حجم السجل",
-            "تنظيف السجلات",
-            "استعادة البيانات",
-            "ترحيل قاعدة البيانات",
-            "اختبارات التشغيل"
-        ]
-    },
-    {
-        "version": "0.14.0",
-        "date": "2027-01-31",
-        "features": [
-            "لوحة حالة شاملة",
-            "فحص إصدار GitHub",
-            "مقارنة الإصدارات",
-            "سجل التغييرات",
-            "تنبيه الإصدار الجديد",
-            "موافقة قبل التحديث",
-            "تسجيل نتيجة الفحص",
-            "موعد التحديث القادم",
-            "عرض الميزات المخططة",
-            "تقارير المطور"
-        ]
-    },
-    {
-        "version": "1.0.0",
-        "date": "2027-02-03",
-        "features": [
-            "الإصدار المستقر",
-            "تحسين الاستقرار",
-            "تحسين سرعة الرد",
-            "تحسين اللهجة المصرية",
-            "مراجعة الأمان",
-            "مراجعة الخصوصية",
-            "اختبار قاعدة البيانات",
-            "اختبار أوامر البوت",
-            "توثيق التشغيل",
-            "تجهيز الإصدار النهائي"
-        ]
-    }
-]
-
-# =========================
+# ==========================================
 # DATABASE
-# =========================
+# ==========================================
 
+@contextmanager
 def db():
-    conn = sqlite3.connect(
-        DB_PATH,
-        timeout=20,
-        check_same_thread=False
-    )
-    conn.row_factory = sqlite3.Row
-    return conn
+    con = sqlite3.connect(DB_PATH, timeout=30)
+    con.row_factory = sqlite3.Row
+    try:
+        yield con
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
 
 
 def now():
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(timezone.utc)
+
+
+def stamp():
+    return now().isoformat()
 
 
 def init_db():
-    with db_lock, db() as c:
-
-        c.execute("""
+    with db() as con:
+        con.execute("""
         CREATE TABLE IF NOT EXISTS users(
             user_id INTEGER PRIMARY KEY,
             username TEXT,
             first_name TEXT,
-            reply_style TEXT DEFAULT 'short',
-            created_at TEXT,
-            last_seen TEXT,
-            blocked INTEGER DEFAULT 0
+            premium_until TEXT,
+            banned INTEGER DEFAULT 0,
+            created_at TEXT
         )
         """)
 
-        c.execute("""
-        CREATE TABLE IF NOT EXISTS chats(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+        con.execute("""
+        CREATE TABLE IF NOT EXISTS usage(
             user_id INTEGER,
-            title TEXT,
-            created_at TEXT,
-            updated_at TEXT,
-            archived INTEGER DEFAULT 0
+            usage_date TEXT,
+            count INTEGER DEFAULT 0,
+            PRIMARY KEY(user_id, usage_date)
         )
         """)
 
-        c.execute("""
+        con.execute("""
         CREATE TABLE IF NOT EXISTS messages(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER,
-            chat_id INTEGER,
             role TEXT,
             content TEXT,
             created_at TEXT
         )
         """)
 
-        c.execute("""
-        CREATE TABLE IF NOT EXISTS events(
+        con.execute("""
+        CREATE TABLE IF NOT EXISTS payments(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER,
-            event TEXT,
-            details TEXT,
-            created_at TEXT
+            file_id TEXT,
+            status TEXT DEFAULT 'pending',
+            created_at TEXT,
+            reviewed_at TEXT
         )
         """)
 
-        c.execute("""
-        CREATE TABLE IF NOT EXISTS stats(
+        con.execute("""
+        CREATE TABLE IF NOT EXISTS states(
+            user_id INTEGER PRIMARY KEY,
+            state TEXT
+        )
+        """)
+
+        con.execute("""
+        CREATE TABLE IF NOT EXISTS settings(
             key TEXT PRIMARY KEY,
-            value INTEGER DEFAULT 0
+            value TEXT
         )
         """)
 
-        # Migration for an older database
+        # ترقية قواعد البيانات القديمة
         columns = [
-            row["name"]
-            for row in c.execute(
-                "PRAGMA table_info(messages)"
-            ).fetchall()
+            r["name"] for r in
+            con.execute("PRAGMA table_info(users)").fetchall()
         ]
 
-        if "chat_id" not in columns:
-            c.execute(
-                "ALTER TABLE messages ADD COLUMN chat_id INTEGER"
+        if "banned" not in columns:
+            con.execute(
+                "ALTER TABLE users ADD COLUMN banned INTEGER DEFAULT 0"
             )
 
-        c.execute("""
-        UPDATE messages
-        SET chat_id = (
-            SELECT id FROM chats
-            WHERE chats.user_id = messages.user_id
-            ORDER BY id DESC LIMIT 1
-        )
-        WHERE chat_id IS NULL
-        """)
-
-        c.commit()
+        con.execute("""
+        INSERT OR IGNORE INTO settings(key, value)
+        VALUES('free_limit', ?)
+        """, (str(FREE_DAILY_LIMIT),))
 
 
-def event(user_id, name, details=""):
-    try:
-        with db_lock, db() as c:
-            c.execute("""
-            INSERT INTO events(user_id,event,details,created_at)
-            VALUES(?,?,?,?)
-            """, (user_id, name, details[:400], now()))
-            c.commit()
-    except Exception:
-        log.exception("Event error")
-
-
-def touch_user(message):
-    u = message.from_user
-
-    with db_lock, db() as c:
-        c.execute("""
-        INSERT INTO users(
-            user_id,username,first_name,created_at,last_seen
-        )
-        VALUES(?,?,?,?,?)
+def register(user):
+    with db() as con:
+        con.execute("""
+        INSERT INTO users(user_id, username, first_name, created_at)
+        VALUES(?, ?, ?, ?)
         ON CONFLICT(user_id) DO UPDATE SET
-            username=excluded.username,
-            first_name=excluded.first_name,
-            last_seen=excluded.last_seen
+        username=excluded.username,
+        first_name=excluded.first_name
         """, (
-            u.id,
-            u.username or "",
-            u.first_name or "",
-            now(),
-            now()
+            user.id,
+            user.username or "",
+            user.first_name or "",
+            stamp()
         ))
-        c.commit()
 
 
-def get_style(user_id):
-    with db_lock, db() as c:
-        row = c.execute(
-            "SELECT reply_style FROM users WHERE user_id=?",
+def get_user(user_id):
+    with db() as con:
+        return con.execute(
+            "SELECT * FROM users WHERE user_id=?",
             (user_id,)
         ).fetchone()
 
-    return row["reply_style"] if row else "short"
+
+def is_banned(user_id):
+    row = get_user(user_id)
+    return bool(row and row["banned"])
 
 
-def set_style(user_id, style):
-    with db_lock, db() as c:
-        c.execute(
-            "UPDATE users SET reply_style=? WHERE user_id=?",
-            (style, user_id)
-        )
-        c.commit()
+def is_plus(user_id):
+    row = get_user(user_id)
+
+    if not row or not row["premium_until"]:
+        return False
+
+    try:
+        return datetime.fromisoformat(
+            row["premium_until"]
+        ) > now()
+    except Exception:
+        return False
 
 
-def current_chat(user_id):
-    with db_lock, db() as c:
-        row = c.execute("""
-        SELECT id FROM chats
-        WHERE user_id=? AND archived=0
-        ORDER BY id DESC LIMIT 1
-        """, (user_id,)).fetchone()
-
-        if row:
-            return row["id"]
-
-        cur = c.execute("""
-        INSERT INTO chats(user_id,title,created_at,updated_at)
-        VALUES(?,?,?,?)
-        """, (user_id, "محادثة جديدة", now(), now()))
-
-        c.commit()
-        return cur.lastrowid
+def get_limit(user_id):
+    if is_plus(user_id):
+        return PLUS_DAILY_LIMIT
+    return FREE_DAILY_LIMIT
 
 
-def new_chat(user_id):
-    with db_lock, db() as c:
-        cur = c.execute("""
-        INSERT INTO chats(user_id,title,created_at,updated_at)
-        VALUES(?,?,?,?)
-        """, (user_id, "محادثة جديدة", now(), now()))
+def get_usage(user_id):
+    today = now().date().isoformat()
 
-        c.commit()
-        return cur.lastrowid
+    with db() as con:
+        row = con.execute("""
+        SELECT count FROM usage
+        WHERE user_id=? AND usage_date=?
+        """, (user_id, today)).fetchone()
 
-
-def save_message(user_id, chat_id, role, content):
-    with db_lock, db() as c:
-        c.execute("""
-        INSERT INTO messages(
-            user_id,chat_id,role,content,created_at
-        )
-        VALUES(?,?,?,?,?)
-        """, (
-            user_id,
-            chat_id,
-            role,
-            content[:12000],
-            now()
-        ))
-
-        c.execute(
-            "UPDATE chats SET updated_at=? WHERE id=?",
-            (now(), chat_id)
-        )
-
-        c.commit()
+    return row["count"] if row else 0
 
 
-def history(user_id, chat_id, limit=14):
-    with db_lock, db() as c:
-        rows = c.execute("""
-        SELECT role,content
-        FROM messages
-        WHERE user_id=? AND chat_id=?
+def use_message(user_id):
+    today = now().date().isoformat()
+    limit = get_limit(user_id)
+
+    with db() as con:
+        row = con.execute("""
+        SELECT count FROM usage
+        WHERE user_id=? AND usage_date=?
+        """, (user_id, today)).fetchone()
+
+        used = row["count"] if row else 0
+
+        if used >= limit:
+            return False, 0
+
+        con.execute("""
+        INSERT INTO usage(user_id, usage_date, count)
+        VALUES(?, ?, 1)
+        ON CONFLICT(user_id, usage_date)
+        DO UPDATE SET count=count+1
+        """, (user_id, today))
+
+    return True, limit - used - 1
+
+
+def refund_message(user_id):
+    today = now().date().isoformat()
+
+    with db() as con:
+        con.execute("""
+        UPDATE usage
+        SET count=CASE WHEN count>0 THEN count-1 ELSE 0 END
+        WHERE user_id=? AND usage_date=?
+        """, (user_id, today))
+
+
+def save_message(user_id, role, content):
+    with db() as con:
+        con.execute("""
+        INSERT INTO messages(user_id, role, content, created_at)
+        VALUES(?, ?, ?, ?)
+        """, (user_id, role, content[:6000], stamp()))
+
+
+def history(user_id, limit=12):
+    with db() as con:
+        rows = con.execute("""
+        SELECT role, content FROM messages
+        WHERE user_id=?
         ORDER BY id DESC LIMIT ?
-        """, (user_id, chat_id, limit)).fetchall()
+        """, (user_id, limit)).fetchall()
 
-    return [
-        {
-            "role": row["role"],
-            "content": row["content"]
-        }
-        for row in reversed(rows)
+    result = [
+        {"role": r["role"], "content": r["content"]}
+        for r in reversed(rows)
     ]
 
+    return result
 
-# =========================
-# GROQ AI
-# =========================
 
-def groq_chat(user_id, chat_id, prompt):
-    messages = [
-        {
-            "role": "system",
-            "content": SYSTEM_PROMPT
-        }
-    ]
-
-    messages.extend(history(user_id, chat_id))
-
-    if get_style(user_id) == "detailed":
-        messages[0]["content"] += (
-            "\nاشرح بشكل مفصل ومنظم عند الإجابة."
+def clear_history(user_id):
+    with db() as con:
+        con.execute(
+            "DELETE FROM messages WHERE user_id=?",
+            (user_id,)
         )
 
-    messages.append({
-        "role": "user",
-        "content": prompt
-    })
 
-    headers = {
-        "Authorization": f"Bearer {GROQ_API_KEY}",
-        "Content-Type": "application/json"
-    }
+def set_state(user_id, value):
+    with db() as con:
+        if value:
+            con.execute("""
+            INSERT INTO states(user_id, state)
+            VALUES(?, ?)
+            ON CONFLICT(user_id)
+            DO UPDATE SET state=excluded.state
+            """, (user_id, value))
+        else:
+            con.execute(
+                "DELETE FROM states WHERE user_id=?",
+                (user_id,)
+            )
 
-    payload = {
-        "model": GROQ_MODEL,
-        "messages": messages,
-        "temperature": 0.7,
-        "max_completion_tokens": 1200
-    }
+
+def get_state(user_id):
+    with db() as con:
+        row = con.execute(
+            "SELECT state FROM states WHERE user_id=?",
+            (user_id,)
+        ).fetchone()
+
+    return row["state"] if row else None
+
+
+# ==========================================
+# GROQ AI
+# ==========================================
+
+SYSTEM_PROMPT = """
+أنت ODAI AI، مساعد ذكي يتحدث باللهجة المصرية.
+كن واضحًا ومنظمًا ومباشرًا.
+افهم العربية والإنجليزية.
+ساعد في مراجعة النصوص وتصحيح الأخطاء.
+ساعد في شرح الأكواد واكتشاف أخطائها.
+لخص النصوص التي يرسلها المستخدم.
+لا تدّع أنك نفذت شيئًا لم تنفذه.
+لا تخترع معلومات.
+"""
+
+def ask_ai(user_id, prompt):
+    if not GROQ_API_KEY:
+        raise RuntimeError("GROQ_API_KEY غير مضبوط")
+
+    old_history = history(user_id)
+
+    # إزالة السؤال الحالي من التاريخ حتى لا يتكرر
+    if (
+        old_history
+        and old_history[-1]["role"] == "user"
+        and old_history[-1]["content"] == prompt
+    ):
+        old_history = old_history[:-1]
+
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT}
+    ]
+
+    messages.extend(old_history)
+    messages.append({"role": "user", "content": prompt})
 
     response = requests.post(
         "https://api.groq.com/openai/v1/chat/completions",
-        headers=headers,
-        json=payload,
-        timeout=(10, 55)
+        headers={
+            "Authorization": f"Bearer {GROQ_API_KEY}",
+            "Content-Type": "application/json"
+        },
+        json={
+            "model": GROQ_MODEL,
+            "messages": messages,
+            "temperature": 0.7,
+            "max_tokens": 1500
+        },
+        timeout=50
     )
 
     if response.status_code >= 400:
         raise RuntimeError(
-            f"Groq HTTP {response.status_code}: "
+            f"Groq error {response.status_code}: "
             f"{response.text[:300]}"
         )
 
@@ -596,606 +372,693 @@ def groq_chat(user_id, chat_id, prompt):
     return data["choices"][0]["message"]["content"].strip()
 
 
-# =========================
+# ==========================================
 # KEYBOARDS
-# =========================
+# ==========================================
 
-def main_keyboard():
+def main_keyboard(user_id):
     kb = types.ReplyKeyboardMarkup(
-        resize_keyboard=True
+        resize_keyboard=True,
+        row_width=2
     )
 
-    kb.row(
+    kb.add(
         "💬 محادثة جديدة",
-        "🧠 محادثاتي"
+        "💎 اشتراك Plus"
     )
 
-    kb.row(
-        "🚀 التحديثات",
-        "⚙️ الإعدادات"
+    kb.add(
+        "👤 اشتراكي",
+        "📊 استهلاكي"
     )
 
-    kb.row(
-        "📝 تلخيص المحادثة",
-        "🗑️ مسح المحادثة"
+    kb.add(
+        "📚 محادثاتي",
+        "🧹 مسح المحادثة"
     )
 
-    kb.row(
-        "👑 المطور",
-        "ℹ️ مساعدة"
+    kb.add(
+        "🆕 التحديثات",
+        "ℹ️ المساعدة"
+    )
+
+    if user_id == OWNER_ID:
+        kb.add("👑 لوحة المالك")
+
+    return kb
+
+
+def owner_keyboard():
+    kb = types.InlineKeyboardMarkup(row_width=2)
+
+    kb.add(
+        types.InlineKeyboardButton(
+            "📊 الإحصائيات",
+            callback_data="owner:stats"
+        ),
+        types.InlineKeyboardButton(
+            "💳 طلبات الدفع",
+            callback_data="owner:payments"
+        )
+    )
+
+    kb.add(
+        types.InlineKeyboardButton(
+            "👥 المستخدمون",
+            callback_data="owner:users"
+        ),
+        types.InlineKeyboardButton(
+            "⚙️ حدود الرسائل",
+            callback_data="owner:limits"
+        )
+    )
+
+    kb.add(
+        types.InlineKeyboardButton(
+            "📢 إرسال إعلان",
+            callback_data="owner:broadcast"
+        )
     )
 
     return kb
 
 
-def send_long(chat_id, text):
-    text = text or "ماقدرتش أطلع رد."
-
-    for i in range(0, len(text), 3900):
-        bot.send_message(
-            chat_id,
-            text[i:i + 3900],
-            reply_markup=main_keyboard(),
-            parse_mode=None
-        )
-
-
-# =========================
-# UPDATES SYSTEM
-# =========================
-
-def roadmap_text():
-    lines = [
-        f"{APP_NAME} - سجل التحديثات",
-        f"الإصدار الحالي: {CURRENT_VERSION}",
-        "",
-        "ملاحظة: المواعيد مخططة وليست تحديثات تلقائية."
-    ]
-
-    for item in ROADMAP:
-        lines.append("")
-        lines.append(
-            f"الإصدار {item['version']} - {item['date']}"
-        )
-
-        for feature in item["features"]:
-            lines.append("• " + feature)
-
-    return "\n".join(lines)
-
-
-def github_latest():
-    url = (
-        f"https://api.github.com/repos/"
-        f"{GITHUB_REPO}/releases/latest"
-    )
-
-    try:
-        response = requests.get(
-            url,
-            timeout=8,
-            headers={
-                "Accept": "application/vnd.github+json"
-            }
-        )
-
-        if response.status_code == 404:
-            return "لا يوجد إصدار منشور رسميًا حتى الآن."
-
-        response.raise_for_status()
-        data = response.json()
-
-        return (
-            f"أحدث إصدار منشور: "
-            f"{data.get('tag_name', 'غير معروف')}\n"
-            f"{data.get('html_url', '')}"
-        )
-
-    except Exception as e:
-        log.warning("GitHub check failed: %s", e)
-        return "تعذر فحص GitHub حاليًا."
-
-
-# =========================
-# OWNER CHECK
-# =========================
-
-def owner_only(message):
-    if OWNER_ID is None:
-        bot.reply_to(
-            message,
-            "حدد OWNER_ID في إعدادات Render أولًا."
-        )
-        return False
-
-    if message.from_user.id != OWNER_ID:
-        bot.reply_to(
-            message,
-            "الأمر ده للمطور فقط."
-        )
-        return False
-
-    return True
-
-
-# =========================
-# TELEGRAM COMMANDS
-# =========================
-
-@bot.message_handler(commands=["start", "help"])
-def start(message):
-    touch_user(message)
-
-    bot.send_message(
-        message.chat.id,
-        "أهلاً بيك في ODAI AI 👋\n"
-        "أنا مساعدك الذكي، بتكلم مصري وبخش في الموضوع دغري.\n"
-        "ابعت سؤالك أو اختار من الأزرار.",
-        reply_markup=main_keyboard()
-    )
-
-
-@bot.message_handler(commands=["status"])
-def status(message):
-    touch_user(message)
-
-    bot.reply_to(
-        message,
-        f"ODAI AI v{CURRENT_VERSION}\n"
-        f"الموديل: {GROQ_MODEL}\n"
-        "قاعدة البيانات: جاهزة"
-    )
-
-
-@bot.message_handler(commands=["stats"])
-def stats(message):
-    touch_user(message)
-
-    if not owner_only(message):
-        return
-
-    with db_lock, db() as c:
-        users = c.execute(
-            "SELECT COUNT(*) n FROM users"
-        ).fetchone()["n"]
-
-        messages = c.execute(
-            "SELECT COUNT(*) n FROM messages"
-        ).fetchone()["n"]
-
-        chats = c.execute(
-            "SELECT COUNT(*) n FROM chats"
-        ).fetchone()["n"]
-
-    bot.reply_to(
-        message,
-        "📊 إحصائيات ODAI AI\n"
-        f"المستخدمين: {users}\n"
-        f"الرسائل: {messages}\n"
-        f"المحادثات: {chats}"
-    )
-
-
-# =========================
-# MENU BUTTONS
-# =========================
-
-@bot.message_handler(
-    func=lambda m: m.text == "💬 محادثة جديدة"
-)
-def new_chat_button(message):
-    touch_user(message)
-
-    new_chat(message.from_user.id)
-
-    bot.send_message(
-        message.chat.id,
-        "بدأنا محادثة جديدة ✅",
-        reply_markup=main_keyboard()
-    )
-
-
-@bot.message_handler(
-    func=lambda m: m.text == "🧠 محادثاتي"
-)
-def chats_button(message):
-    touch_user(message)
-
-    with db_lock, db() as c:
-        rows = c.execute("""
-        SELECT id,title,updated_at
-        FROM chats
-        WHERE user_id=?
-        ORDER BY updated_at DESC
-        LIMIT 10
-        """, (message.from_user.id,)).fetchall()
-
-    if not rows:
-        bot.reply_to(
-            message,
-            "لسه مفيش محادثات محفوظة."
-        )
-        return
-
-    lines = ["🧠 آخر محادثاتك:"]
-
-    for row in rows:
-        lines.append(
-            f"#{row['id']} - {row['title']} - "
-            f"{row['updated_at'][:10]}"
-        )
-
-    bot.send_message(
-        message.chat.id,
-        "\n".join(lines),
-        reply_markup=main_keyboard()
-    )
-
-
-@bot.message_handler(
-    func=lambda m: m.text == "🚀 التحديثات"
-)
-def updates_button(message):
-    touch_user(message)
-
-    send_long(
-        message.chat.id,
-        roadmap_text()
-    )
-
-    bot.send_message(
-        message.chat.id,
-        "🔎 فحص GitHub:\n" + github_latest(),
-        reply_markup=main_keyboard()
-    )
-
-
-@bot.message_handler(
-    func=lambda m: m.text == "⚙️ الإعدادات"
-)
-def settings_button(message):
-    touch_user(message)
-
+def payment_buttons(payment_id):
     kb = types.InlineKeyboardMarkup()
 
     kb.row(
         types.InlineKeyboardButton(
-            "⚡ رد مختصر",
-            callback_data="style_short"
+            "✅ قبول بعد التأكد",
+            callback_data=f"pay:yes:{payment_id}"
         ),
         types.InlineKeyboardButton(
-            "📚 رد مفصل",
-            callback_data="style_detailed"
+            "❌ رفض",
+            callback_data=f"pay:no:{payment_id}"
         )
     )
 
+    return kb
+
+
+# ==========================================
+# START AND COMMANDS
+# ==========================================
+
+@bot.message_handler(commands=["start"])
+def start(message):
+    register(message.from_user)
+
     bot.send_message(
         message.chat.id,
-        "اختار أسلوب الرد:",
-        reply_markup=kb
+        "╔══════ ✦ ODAI AI ✦ ══════╗\n"
+        "أهلاً بيك في مساعدك الذكي 🤖\n\n"
+        "💬 اسألني أي سؤال.\n"
+        "📝 راجع نصوصك.\n"
+        "💻 ساعدك في البرمجة.\n"
+        "🌍 أفهم العربي والإنجليزي.\n\n"
+        f"🆓 المجاني: {FREE_DAILY_LIMIT} رسائل يوميًا\n"
+        f"👑 Plus: {PLUS_PRICE} جنيه / 30 يومًا\n"
+        "╚══════════════════════╝",
+        reply_markup=main_keyboard(message.from_user.id)
+    )
+
+
+@bot.message_handler(commands=["owner"])
+def owner_command(message):
+    if message.from_user.id != OWNER_ID:
+        return
+
+    bot.send_message(
+        message.chat.id,
+        "👑 لوحة إدارة ODAI AI",
+        reply_markup=owner_keyboard()
+    )
+
+
+@bot.message_handler(commands=["cancel"])
+def cancel(message):
+    set_state(message.from_user.id, None)
+
+    bot.send_message(
+        message.chat.id,
+        "تم إلغاء العملية.",
+        reply_markup=main_keyboard(message.from_user.id)
+    )
+
+
+@bot.message_handler(commands=["ban"])
+def ban_command(message):
+    if message.from_user.id != OWNER_ID:
+        return
+
+    parts = message.text.split()
+
+    if len(parts) != 2 or not parts[1].isdigit():
+        bot.reply_to(message, "استخدم: /ban USER_ID")
+        return
+
+    target = int(parts[1])
+
+    with db() as con:
+        con.execute(
+            "UPDATE users SET banned=1 WHERE user_id=?",
+            (target,)
+        )
+
+    bot.reply_to(message, f"🚫 تم حظر المستخدم {target}")
+
+
+@bot.message_handler(commands=["unban"])
+def unban_command(message):
+    if message.from_user.id != OWNER_ID:
+        return
+
+    parts = message.text.split()
+
+    if len(parts) != 2 or not parts[1].isdigit():
+        bot.reply_to(message, "استخدم: /unban USER_ID")
+        return
+
+    target = int(parts[1])
+
+    with db() as con:
+        con.execute(
+            "UPDATE users SET banned=0 WHERE user_id=?",
+            (target,)
+        )
+
+    bot.reply_to(message, f"✅ تم رفع الحظر عن {target}")
+
+
+# ==========================================
+# PLUS SUBSCRIPTION
+# ==========================================
+
+@bot.message_handler(content_types=["photo"])
+def receive_photo(message):
+    user_id = message.from_user.id
+    register(message.from_user)
+
+    if get_state(user_id) != "receipt":
+        bot.reply_to(
+            message,
+            "📷 افتح اشتراك Plus الأول ثم أرسل صورة التحويل."
+        )
+        return
+
+    set_state(user_id, None)
+
+    file_id = message.photo[-1].file_id
+
+    with db() as con:
+        cur = con.execute("""
+        INSERT INTO payments(user_id, file_id, status, created_at)
+        VALUES(?, ?, 'pending', ?)
+        """, (user_id, file_id, stamp()))
+
+        payment_id = cur.lastrowid
+
+    bot.send_message(
+        user_id,
+        "✅ استلمنا صورة الإيصال.\n"
+        "طلبك بقى قيد المراجعة.\n"
+        "مش هيتفعل الاشتراك إلا بعد تأكيد وصول التحويل."
+    )
+
+    caption = (
+        f"💳 طلب اشتراك جديد #{payment_id}\n\n"
+        f"👤 المستخدم: {message.from_user.first_name}\n"
+        f"🆔 ID: {user_id}\n"
+        f"💰 المبلغ المطلوب: {PLUS_PRICE} جنيه\n"
+        f"📅 المدة: {PLUS_DAYS} يوم\n\n"
+        "راجع سجل التحويل بنفسك قبل القبول. "
+        "الصورة وحدها لا تثبت وصول المبلغ."
+    )
+
+    bot.send_photo(
+        OWNER_ID,
+        file_id,
+        caption=caption,
+        reply_markup=payment_buttons(payment_id)
+    )
+
+
+def plus_menu(message):
+    set_state(message.from_user.id, "receipt")
+
+    bot.send_message(
+        message.chat.id,
+        "╔════ 💎 ODAI AI PLUS ════╗\n\n"
+        f"السعر: {PLUS_PRICE} جنيه\n"
+        f"المدة: {PLUS_DAYS} يومًا\n\n"
+        f"رقم التحويل:\n{PAYMENT_NUMBER}\n\n"
+        "بعد التحويل ابعت صورة الإيصال هنا.\n"
+        "⚠️ التفعيل بعد التحقق من وصول المبلغ.\n"
+        "⚠️ لا ترسل كلمات مرور أو بيانات حساباتك.\n\n"
+        "للإلغاء اكتب /cancel\n"
+        "╚══════════════════════╝"
+    )
+
+
+# ==========================================
+# OWNER CALLBACKS
+# ==========================================
+
+@bot.callback_query_handler(
+    func=lambda c: c.data.startswith("owner:")
+)
+def owner_actions(call):
+    if call.from_user.id != OWNER_ID:
+        bot.answer_callback_query(
+            call.id,
+            "القائمة للمالك فقط",
+            show_alert=True
+        )
+        return
+
+    action = call.data.split(":")[1]
+
+    with db() as con:
+        users = con.execute(
+            "SELECT COUNT(*) n FROM users"
+        ).fetchone()["n"]
+
+        pending = con.execute(
+            "SELECT COUNT(*) n FROM payments WHERE status='pending'"
+        ).fetchone()["n"]
+
+        active = con.execute("""
+        SELECT COUNT(*) n FROM users
+        WHERE premium_until IS NOT NULL AND premium_until>?
+        """, (stamp(),)).fetchone()["n"]
+
+    if action == "stats":
+        text = (
+            "📊 إحصائيات ODAI AI\n\n"
+            f"👥 المستخدمون: {users}\n"
+            f"👑 Plus الفعال: {active}\n"
+            f"⏳ طلبات معلقة: {pending}\n"
+            f"🆓 حد المجاني: {FREE_DAILY_LIMIT}\n"
+            f"💎 حد Plus: {PLUS_DAILY_LIMIT}"
+        )
+
+    elif action == "payments":
+        text = (
+            f"💳 الطلبات المعلقة: {pending}\n"
+            "طلبات الدفع الجديدة هتوصلك بصورة الإيصال."
+        )
+
+    elif action == "users":
+        text = f"👥 عدد المستخدمين المسجلين: {users}"
+
+    elif action == "limits":
+        text = (
+            "⚙️ حدود الرسائل الحالية\n\n"
+            f"FREE: {FREE_DAILY_LIMIT} يوميًا\n"
+            f"PLUS: {PLUS_DAILY_LIMIT} يوميًا\n\n"
+            "تغيير الإصدار يتم من CURRENT_VERSION داخل الكود."
+        )
+
+    elif action == "broadcast":
+        set_state(OWNER_ID, "broadcast")
+        text = "📢 ابعت نص الإعلان الآن.\nللإلغاء اكتب /cancel"
+
+    else:
+        text = "قسم غير معروف."
+
+    bot.answer_callback_query(call.id)
+    bot.send_message(
+        call.message.chat.id,
+        text,
+        reply_markup=owner_keyboard()
     )
 
 
 @bot.callback_query_handler(
-    func=lambda c: c.data in (
-        "style_short",
-        "style_detailed"
-    )
+    func=lambda c: c.data.startswith("pay:")
 )
-def style_callback(call):
-    style = (
-        "short"
-        if call.data == "style_short"
-        else "detailed"
-    )
-
-    with db_lock, db() as c:
-        c.execute("""
-        UPDATE users
-        SET reply_style=?
-        WHERE user_id=?
-        """, (style, call.from_user.id))
-        c.commit()
-
-    bot.answer_callback_query(
-        call.id,
-        "تم حفظ الإعداد"
-    )
-
-    bot.edit_message_text(
-        "تم حفظ اختيارك ✅",
-        call.message.chat.id,
-        call.message.message_id
-    )
-
-
-@bot.message_handler(
-    func=lambda m: m.text == "📝 تلخيص المحادثة"
-)
-def summarize_button(message):
-    touch_user(message)
-
-    chat_id = current_chat(message.from_user.id)
-    rows = history(
-        message.from_user.id,
-        chat_id,
-        18
-    )
-
-    if not rows:
-        bot.reply_to(
-            message,
-            "مفيش كلام ألخصه لسه."
+def payment_action(call):
+    if call.from_user.id != OWNER_ID:
+        bot.answer_callback_query(
+            call.id,
+            "المالك فقط",
+            show_alert=True
         )
         return
 
-    conversation = "\n".join(
-        (
-            "المستخدم: "
-            if row["role"] == "user"
-            else "ODAI: "
-        ) + row["content"]
-        for row in rows
-    )
-
-    waiting = bot.reply_to(
-        message,
-        "ثواني بلخص المحادثة..."
-    )
-
     try:
-        answer = groq_chat(
-            message.from_user.id,
-            chat_id,
-            "لخص المحادثة دي في نقاط واضحة:\n"
-            + conversation[-7000:]
-        )
-
-        bot.delete_message(
-            message.chat.id,
-            waiting.message_id
-        )
-
-        send_long(message.chat.id, answer)
-
+        _, action, payment_id = call.data.split(":")
+        payment_id = int(payment_id)
     except Exception:
-        log.exception("Summary failed")
+        bot.answer_callback_query(call.id, "طلب غير صحيح")
+        return
 
-        bot.reply_to(
-            message,
-            "حصل خطأ أثناء التلخيص. حاول تاني."
+    with db() as con:
+        request = con.execute(
+            "SELECT * FROM payments WHERE id=?",
+            (payment_id,)
+        ).fetchone()
+
+        if not request or request["status"] != "pending":
+            bot.answer_callback_query(
+                call.id,
+                "تمت مراجعة الطلب بالفعل",
+                show_alert=True
+            )
+            return
+
+        user_id = request["user_id"]
+
+        if action == "yes":
+            row = con.execute(
+                "SELECT premium_until FROM users WHERE user_id=?",
+                (user_id,)
+            ).fetchone()
+
+            expiry = None
+
+            if row and row["premium_until"]:
+                try:
+                    expiry = datetime.fromisoformat(
+                        row["premium_until"]
+                    )
+                except Exception:
+                    expiry = None
+
+            start_date = (
+                expiry if expiry and expiry > now()
+                else now()
+            )
+
+            new_expiry = (
+                start_date + timedelta(days=PLUS_DAYS)
+            ).isoformat()
+
+            con.execute("""
+            UPDATE users SET premium_until=?
+            WHERE user_id=?
+            """, (new_expiry, user_id))
+
+            con.execute("""
+            UPDATE payments
+            SET status='approved', reviewed_at=?
+            WHERE id=?
+            """, (stamp(), payment_id))
+
+        elif action == "no":
+            con.execute("""
+            UPDATE payments
+            SET status='rejected', reviewed_at=?
+            WHERE id=?
+            """, (stamp(), payment_id))
+
+        else:
+            bot.answer_callback_query(call.id, "إجراء غير معروف")
+            return
+
+    bot.answer_callback_query(call.id, "تم تنفيذ العملية")
+
+    if action == "yes":
+        bot.send_message(
+            user_id,
+            "🎉 تم تفعيل ODAI AI PLUS!\n"
+            f"اشتراكك لمدة {PLUS_DAYS} يومًا."
         )
+        result = "تم تفعيل Plus للمستخدم"
+
+    else:
+        bot.send_message(
+            user_id,
+            "❌ طلب الاشتراك مرفوض.\n"
+            "لو شايف إن فيه خطأ تواصل مع المالك."
+        )
+        result = "تم رفض طلب المستخدم"
+
+    bot.send_message(OWNER_ID, f"{result}: {user_id}")
 
 
-@bot.message_handler(
-    func=lambda m: m.text == "🗑️ مسح المحادثة"
-)
-def clear_button(message):
-    touch_user(message)
-
-    chat_id = current_chat(message.from_user.id)
-
-    with db_lock, db() as c:
-        c.execute("""
-        DELETE FROM messages
-        WHERE user_id=? AND chat_id=?
-        """, (
-            message.from_user.id,
-            chat_id
-        ))
-
-        c.commit()
-
-    bot.reply_to(
-        message,
-        "تم مسح المحادثة الحالية ✅"
-    )
-
-
-@bot.message_handler(
-    func=lambda m: m.text == "👑 المطور"
-)
-def developer_button(message):
-    touch_user(message)
-
-    bot.send_message(
-        message.chat.id,
-        "👑 ODAI AI\n"
-        "الإصدار: " + CURRENT_VERSION
-    )
-
-
-@bot.message_handler(
-    func=lambda m: m.text == "ℹ️ مساعدة"
-)
-def help_button(message):
-    touch_user(message)
-
-    bot.send_message(
-        message.chat.id,
-        "ابعت سؤالك مباشرة.\n\n"
-        "💬 محادثة جديدة\n"
-        "🧠 محادثاتي\n"
-        "🚀 التحديثات\n"
-        "⚙️ الإعدادات\n"
-        "📝 تلخيص المحادثة\n"
-        "🗑️ مسح المحادثة\n\n"
-        "للمطور: /stats",
-        reply_markup=main_keyboard()
-    )
-
-
-# =========================
-# AI MESSAGE HANDLER
-# =========================
+# ==========================================
+# MAIN TEXT HANDLER
+# ==========================================
 
 @bot.message_handler(content_types=["text"])
 def handle_text(message):
-    touch_user(message)
+    user = message.from_user
+    user_id = user.id
+    text = (message.text or "").strip()
 
-    prompt = (message.text or "").strip()
+    register(user)
 
-    if not prompt:
+    if is_banned(user_id):
+        bot.send_message(user_id, "🚫 حسابك غير متاح حاليًا.")
         return
 
-    if prompt.startswith("/"):
-        return
+    state = get_state(user_id)
 
-    with db_lock, db() as c:
-        row = c.execute(
-            "SELECT blocked FROM users WHERE user_id=?",
-            (message.from_user.id,)
-        ).fetchone()
+    # Owner broadcast
+    if user_id == OWNER_ID and state == "broadcast":
+        set_state(user_id, None)
 
-    if row and row["blocked"]:
-        bot.reply_to(
-            message,
-            "استخدام البوت متوقف لهذا الحساب."
+        with db() as con:
+            ids = [
+                r["user_id"]
+                for r in con.execute(
+                    "SELECT user_id FROM users WHERE banned=0"
+                ).fetchall()
+            ]
+
+        sent = 0
+
+        for target in ids:
+            try:
+                bot.send_message(
+                    target,
+                    "📢 رسالة من إدارة ODAI AI\n\n" + text
+                )
+                sent += 1
+            except Exception:
+                pass
+
+        bot.send_message(
+            user_id,
+            f"✅ تم إرسال الإعلان إلى {sent} مستخدم."
         )
         return
 
-    chat_id = current_chat(message.from_user.id)
+    if text == "👑 لوحة المالك":
+        if user_id == OWNER_ID:
+            bot.send_message(
+                user_id,
+                "👑 لوحة المالك",
+                reply_markup=owner_keyboard()
+            )
+        return
 
-    waiting = bot.reply_to(
-        message,
-        "ثواني وبجهزلك الرد..."
-    )
+    if text == "💎 اشتراك Plus":
+        plus_menu(message)
+        return
 
-    started = time.time()
+    if text == "👤 اشتراكي":
+        row = get_user(user_id)
+
+        if is_plus(user_id):
+            bot.send_message(
+                user_id,
+                "👑 اشتراك Plus فعال\n"
+                f"ينتهي: {row['premium_until']}"
+            )
+        else:
+            bot.send_message(
+                user_id,
+                "🆓 باقتك الحالية FREE\n"
+                "تقدر ترقي إلى Plus من زر الاشتراك."
+            )
+        return
+
+    if text == "📊 استهلاكي":
+        used = get_usage(user_id)
+        limit = get_limit(user_id)
+
+        bot.send_message(
+            user_id,
+            "📊 استهلاكك اليوم\n\n"
+            f"استخدمت: {used}\n"
+            f"المتاح: {max(0, limit-used)}\n"
+            f"الإجمالي: {limit}"
+        )
+        return
+
+    if text == "📚 محادثاتي":
+        items = history(user_id, 6)
+
+        if not items:
+            bot.send_message(user_id, "لا توجد محادثات محفوظة.")
+        else:
+            output = ["📚 آخر المحادثات:"]
+            for item in items[-6:]:
+                name = "أنت" if item["role"] == "user" else "ODAI"
+                output.append(
+                    f"{name}: {item['content'][:250]}"
+                )
+
+            bot.send_message(
+                user_id,
+                "\n\n".join(output)[:3900]
+            )
+        return
+
+    if text == "🧹 مسح المحادثة":
+        clear_history(user_id)
+        bot.send_message(user_id, "🧹 تم مسح سجل المحادثة.")
+        return
+
+    if text == "🆕 التحديثات":
+        bot.send_message(
+            user_id,
+            "🚀 تحديثات ODAI AI\n\n"
+            "V2.1:\n"
+            "• رفع المجاني إلى 7 رسائل يوميًا.\n"
+            "• تحسين ذاكرة المحادثة.\n"
+            "• مراجعة النصوص العربية والإنجليزية.\n"
+            "• تحسين لوحة المالك.\n"
+            "• إضافة نظام الإعلانات.\n\n"
+            "التحديثات القادمة:\n"
+            "V2.2: 10 رسائل مجانية يوميًا.\n"
+            "V2.3: 12 رسالة مجانية يوميًا.\n"
+            "V3.0: 15 رسالة مجانية يوميًا."
+        )
+        return
+
+    if text == "ℹ️ المساعدة":
+        bot.send_message(
+            user_id,
+            "🤖 ODAI AI Help\n\n"
+            "ابعت سؤالك في رسالة عادية.\n"
+            "🆓 المجاني: 7 رسائل يوميًا.\n"
+            "💎 Plus: 100 رسالة يوميًا.\n"
+            "👑 المالك: /owner"
+        )
+        return
+
+    if text == "💬 محادثة جديدة":
+        clear_history(user_id)
+        bot.send_message(user_id, "✨ بدأت محادثة جديدة. اسألني!")
+        return
+
+    if text.startswith("/"):
+        bot.send_message(user_id, "الأمر غير معروف.")
+        return
+
+    if state == "receipt":
+        bot.send_message(
+            user_id,
+            "📷 ابعت صورة الإيصال أو اكتب /cancel."
+        )
+        return
+
+    # Daily message limit
+    allowed, remaining = use_message(user_id)
+
+    if not allowed:
+        bot.send_message(
+            user_id,
+            "⛔ وصلت للحد اليومي.\n\n"
+            f"حدك الحالي: {get_limit(user_id)} رسائل.\n"
+            "💎 تقدر تشترك في Plus من الزر."
+        )
+        return
+
+    save_message(user_id, "user", text)
+
+    wait = bot.send_message(user_id, "⏳ ODAI AI بيفكر...")
 
     try:
-        answer = groq_chat(
-            message.from_user.id,
-            chat_id,
-            prompt
+        answer = ask_ai(user_id, text)
+
+        save_message(user_id, "assistant", answer)
+
+        plan = "👑 PLUS" if is_plus(user_id) else "🆓 FREE"
+
+        footer = (
+            f"\n\n{plan} | المتبقي اليوم: {remaining}"
         )
 
-        save_message(
-            message.from_user.id,
-            chat_id,
-            "user",
-            prompt
+        bot.edit_message_text(
+            (answer[:3800] + footer),
+            user_id,
+            wait.message_id
         )
 
-        save_message(
-            message.from_user.id,
-            chat_id,
-            "assistant",
-            answer
-        )
+    except Exception as error:
+        refund_message(user_id)
 
-        elapsed = time.time() - started
-
-        event(
-            message.from_user.id,
-            "ai_reply",
-            f"{elapsed:.2f}s"
-        )
-
-        try:
-            bot.delete_message(
-                message.chat.id,
-                waiting.message_id
+        with db() as con:
+            con.execute("""
+            DELETE FROM messages WHERE id=(
+                SELECT id FROM messages
+                WHERE user_id=? AND role='user'
+                ORDER BY id DESC LIMIT 1
             )
-        except Exception:
-            pass
+            """, (user_id,))
 
-        send_long(
-            message.chat.id,
-            answer
+        error_text = "⚠️ حصل خطأ مؤقت في الرد. حاول بعد قليل."
+
+        if user_id == OWNER_ID:
+            error_text += f"\n\nتفاصيل: {str(error)[:500]}"
+
+        bot.edit_message_text(
+            error_text,
+            user_id,
+            wait.message_id
         )
 
-    except Exception as e:
-        log.exception("AI request failed")
 
-        event(
-            message.from_user.id,
-            "ai_error",
-            str(e)[:300]
-        )
+# ==========================================
+# FLASK / RENDER
+# ==========================================
 
-        try:
-            bot.edit_message_text(
-                "⚠️ حصلت مشكلة في الاتصال بالذكاء الاصطناعي.\n"
-                "راجع GROQ_API_KEY وGROQ_MODEL في Render.",
-                message.chat.id,
-                waiting.message_id
-            )
-        except Exception:
-            bot.reply_to(
-                message,
-                "حصل خطأ مؤقت. حاول تاني بعد شوية."
-            )
-
-
-# =========================
-# FLASK SERVER
-# =========================
-
-@app.route("/")
+@app.get("/")
 def home():
-    return jsonify({
-        "app": APP_NAME,
-        "version": CURRENT_VERSION,
-        "status": "online"
-    })
+    return "ODAI AI V2.1 is running", 200
 
 
-@app.route("/health")
+@app.get("/health")
 def health():
-    return jsonify({
+    return {
         "status": "ok",
-        "version": CURRENT_VERSION,
-        "database": os.path.exists(DB_PATH)
-    })
+        "version": CURRENT_VERSION
+    }, 200
 
 
 def run_flask():
-    port = int(
-        os.getenv("PORT", "10000")
-    )
-
     app.run(
         host="0.0.0.0",
-        port=port,
-        threaded=True,
+        port=PORT,
         use_reloader=False
     )
 
 
-# =========================
-# TELEGRAM POLLING
-# =========================
-
 def run_bot():
     while True:
         try:
-            log.info("Starting Telegram polling")
-
             bot.infinity_polling(
-                timeout=25,
-                long_polling_timeout=20,
+                timeout=30,
+                long_polling_timeout=30,
                 skip_pending=True
             )
-
-        except Exception:
-            log.exception(
-                "Telegram polling stopped. Retrying..."
-            )
-
+        except Exception as error:
+            print("Telegram error:", error)
             time.sleep(5)
 
-
-# =========================
-# START
-# =========================
 
 if __name__ == "__main__":
     init_db()
 
     threading.Thread(
-        target=run_bot,
+        target=run_flask,
         daemon=True
     ).start()
 
-    run_flask()
+    print("ODAI AI V2.1 started")
+
+    run_bot()
