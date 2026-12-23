@@ -1,4 +1,3 @@
-
 import os
 import re
 import json
@@ -6,1512 +5,786 @@ import time
 import hmac
 import hashlib
 import sqlite3
+import logging
 import threading
-from datetime import datetime, timedelta, timezone
-from contextlib import contextmanager
+from pathlib import Path
+from datetime import datetime, timezone
 from urllib.parse import parse_qsl
+from contextlib import contextmanager
 
 import requests
 import telebot
 from telebot import types
-from flask import Flask, request, jsonify, abort, render_template_string
+from flask import Flask, request, jsonify, render_template_string
 
-# ==========================================
-# ODAI AI ULTIMATE + GAME STUDIO
-# ==========================================
+# ================= CONFIG =================
 
 TOKEN = os.getenv("TOKEN", "").strip()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
-GROQ_MODEL = os.getenv(
-    "GROQ_MODEL", "openai/gpt-oss-20b"
-).strip()
-
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b").strip()
 OWNER_ID = int(os.getenv("OWNER_ID", "8188263997"))
 APP_URL = os.getenv(
     "APP_URL", os.getenv("RENDER_EXTERNAL_URL", "")
 ).strip().rstrip("/")
-
 PORT = int(os.getenv("PORT", "10000"))
-DB_PATH = os.getenv("DB_PATH", "/var/data/odai_ai.db")
 
-FREE_DAILY_MESSAGES = 5
-FREE_DAILY_GAMES = 2
-PLUS_PRICE = 50
-PLUS_DAYS = 30
-PAYMENT_NUMBER = "01118093542"
+VERSION = "4.0.0-free"
 
 if not TOKEN:
-    raise RuntimeError("TOKEN environment variable is missing")
+    raise RuntimeError("Add TOKEN in Render Environment Variables.")
 
-if not GROQ_API_KEY:
-    raise RuntimeError("GROQ_API_KEY environment variable is missing")
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("odai")
 
-if not APP_URL.startswith("https://"):
-    raise RuntimeError(
-        "Set APP_URL to your public HTTPS Render URL"
-    )
+# ================= DATABASE =================
 
-bot = telebot.TeleBot(TOKEN)
-app = Flask(__name__)
+def choose_db():
+    paths = [
+        os.getenv("DB_PATH", ""),
+        "/var/data/odai_ai.db",
+        "/tmp/odai_ai.db",
+        "./odai_ai.db",
+    ]
+    for raw in paths:
+        if not raw:
+            continue
+        try:
+            p = Path(raw).expanduser()
+            p.parent.mkdir(parents=True, exist_ok=True)
+            test = p.parent / ".odai_test"
+            test.write_text("ok", encoding="utf-8")
+            test.unlink(missing_ok=True)
+            return str(p)
+        except Exception as e:
+            log.warning("DB path unavailable %s: %s", raw, e)
+    raise RuntimeError("No writable database path.")
 
-# ==========================================
-# DATABASE
-# ==========================================
+DB_PATH = choose_db()
+DB_LOCK = threading.RLock()
+
+@contextmanager
+def database():
+    with DB_LOCK:
+        con = sqlite3.connect(DB_PATH, timeout=30)
+        con.row_factory = sqlite3.Row
+        try:
+            con.execute("PRAGMA busy_timeout=30000")
+            con.execute("PRAGMA journal_mode=WAL")
+            yield con
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
 
 def init_db():
-    folder = os.path.dirname(DB_PATH)
-    if folder:
-        os.makedirs(folder, exist_ok=True)
-
-    with sqlite3.connect(DB_PATH, timeout=30) as con:
-        con.execute("PRAGMA journal_mode=WAL")
-        con.execute("PRAGMA foreign_keys=ON")
-
-        con.executescript("""
-        CREATE TABLE IF NOT EXISTS users (
+    with database() as con:
+        con.execute("""
+        CREATE TABLE IF NOT EXISTS users(
             user_id INTEGER PRIMARY KEY,
             username TEXT DEFAULT '',
             first_name TEXT DEFAULT '',
-            premium_until TEXT,
             created_at TEXT
-        );
-
-        CREATE TABLE IF NOT EXISTS messages (
+        )""")
+        con.execute("""
+        CREATE TABLE IF NOT EXISTS messages(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER,
             role TEXT,
             content TEXT,
             created_at TEXT
-        );
-
-        CREATE TABLE IF NOT EXISTS daily_usage (
-            user_id INTEGER,
-            usage_date TEXT,
-            count INTEGER DEFAULT 0,
-            PRIMARY KEY(user_id, usage_date)
-        );
-
-        CREATE TABLE IF NOT EXISTS game_usage (
-            user_id INTEGER,
-            usage_date TEXT,
-            count INTEGER DEFAULT 0,
-            PRIMARY KEY(user_id, usage_date)
-        );
-
-        CREATE TABLE IF NOT EXISTS games (
+        )""")
+        con.execute("""
+        CREATE TABLE IF NOT EXISTS games(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            title TEXT NOT NULL,
-            description TEXT,
-            html TEXT NOT NULL,
+            user_id INTEGER,
+            title TEXT,
+            html TEXT,
             created_at TEXT,
             updated_at TEXT
-        );
-
-        CREATE TABLE IF NOT EXISTS payment_requests (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            username TEXT,
-            file_id TEXT,
-            status TEXT DEFAULT 'pending',
-            created_at TEXT,
-            reviewed_at TEXT
-        );
-
-        CREATE TABLE IF NOT EXISTS user_states (
+        )""")
+        con.execute("""
+        CREATE TABLE IF NOT EXISTS blocked(
             user_id INTEGER PRIMARY KEY,
-            state TEXT
-        );
+            reason TEXT DEFAULT ''
+        )""")
 
-        CREATE INDEX IF NOT EXISTS idx_messages_user
-        ON messages(user_id);
-
-        CREATE INDEX IF NOT EXISTS idx_games_user
-        ON games(user_id);
-
-        CREATE INDEX IF NOT EXISTS idx_payments_status
-        ON payment_requests(status);
-        """)
-
-
-@contextmanager
-def db():
-    con = sqlite3.connect(DB_PATH, timeout=30)
-    con.row_factory = sqlite3.Row
-
-    try:
-        yield con
-        con.commit()
-    except Exception:
-        con.rollback()
-        raise
-    finally:
-        con.close()
-
-
-def current_time():
-    return datetime.now(timezone.utc)
-
-
-def current_iso():
-    return current_time().isoformat()
-
-
-def today():
-    return current_time().date().isoformat()
-
-
-def register_user(user):
-    with db() as con:
+def register(user):
+    with database() as con:
         con.execute("""
-            INSERT INTO users
-            (user_id, username, first_name, created_at)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(user_id) DO UPDATE SET
-            username=excluded.username,
-            first_name=excluded.first_name
+        INSERT INTO users(user_id,username,first_name,created_at)
+        VALUES(?,?,?,?)
+        ON CONFLICT(user_id) DO UPDATE SET
+        username=excluded.username,
+        first_name=excluded.first_name
         """, (
-            user.id,
-            user.username or "",
-            user.first_name or "",
-            current_iso()
+            user.id, user.username or "",
+            user.first_name or "", now()
         ))
 
+def is_blocked(uid):
+    with database() as con:
+        return con.execute(
+            "SELECT 1 FROM blocked WHERE user_id=?", (uid,)
+        ).fetchone() is not None
 
-def is_plus(user_id):
-    with db() as con:
-        row = con.execute(
-            "SELECT premium_until FROM users WHERE user_id=?",
-            (user_id,)
-        ).fetchone()
-
-    if not row or not row["premium_until"]:
-        return False
-
-    try:
-        return datetime.fromisoformat(
-            row["premium_until"]
-        ) > current_time()
-    except Exception:
-        return False
-
-
-def use_daily_limit(table, user_id, limit):
-    if table not in ("daily_usage", "game_usage"):
-        return False, 0
-
-    with db() as con:
-        row = con.execute(
-            f"""SELECT count FROM {table}
-            WHERE user_id=? AND usage_date=?""",
-            (user_id, today())
-        ).fetchone()
-
-        used = row["count"] if row else 0
-
-        if used >= limit:
-            return False, 0
-
-        con.execute(f"""
-            INSERT INTO {table}
-            (user_id, usage_date, count)
-            VALUES (?, ?, 1)
-            ON CONFLICT(user_id, usage_date)
-            DO UPDATE SET count=count+1
-        """, (user_id, today()))
-
-        return True, limit - used - 1
-
-
-def save_message(user_id, role, content):
-    with db() as con:
+def save_message(uid, role, content):
+    with database() as con:
         con.execute("""
-            INSERT INTO messages
-            (user_id, role, content, created_at)
-            VALUES (?, ?, ?, ?)
-        """, (
-            user_id, role, content[:6000], current_iso()
-        ))
-
-
-def get_history(user_id):
-    with db() as con:
-        rows = con.execute("""
-            SELECT role, content FROM messages
-            WHERE user_id=?
-            ORDER BY id DESC LIMIT 12
-        """, (user_id,)).fetchall()
-
-    return [
-        {"role": row["role"], "content": row["content"]}
-        for row in reversed(rows)
-    ]
-
-
-def clear_history(user_id):
-    with db() as con:
-        con.execute(
-            "DELETE FROM messages WHERE user_id=?",
-            (user_id,)
+        INSERT INTO messages(user_id,role,content,created_at)
+        VALUES(?,?,?,?)
+        """, (uid, role, content[:10000], now()))
+        con.execute("""
+        DELETE FROM messages WHERE user_id=?
+        AND id NOT IN (
+            SELECT id FROM messages WHERE user_id=?
+            ORDER BY id DESC LIMIT 30
         )
+        """, (uid, uid))
 
+def history(uid):
+    with database() as con:
+        rows = con.execute("""
+        SELECT role,content FROM messages
+        WHERE user_id=? ORDER BY id DESC LIMIT 16
+        """, (uid,)).fetchall()
+    return [{"role": r["role"], "content": r["content"]}
+            for r in reversed(rows)]
 
-def set_state(user_id, state):
-    with db() as con:
-        if state:
-            con.execute("""
-                INSERT INTO user_states(user_id, state)
-                VALUES (?, ?)
-                ON CONFLICT(user_id)
-                DO UPDATE SET state=excluded.state
-            """, (user_id, state))
-        else:
-            con.execute(
-                "DELETE FROM user_states WHERE user_id=?",
-                (user_id,)
-            )
+def clear_history(uid):
+    with database() as con:
+        con.execute("DELETE FROM messages WHERE user_id=?", (uid,))
 
+# ================= AI =================
 
-def get_state(user_id):
-    with db() as con:
-        row = con.execute(
-            "SELECT state FROM user_states WHERE user_id=?",
-            (user_id,)
-        ).fetchone()
+def groq(messages, max_tokens=1800, temperature=0.6):
+    if not GROQ_API_KEY:
+        raise RuntimeError("GROQ_API_KEY مش مضبوط في Render.")
 
-    return row["state"] if row else None
-
-
-# ==========================================
-# GROQ AI
-# ==========================================
-
-def groq_call(messages, max_tokens=2500, temperature=0.7):
-    response = requests.post(
+    r = requests.post(
         "https://api.groq.com/openai/v1/chat/completions",
         headers={
-            "Authorization": "Bearer " + GROQ_API_KEY,
-            "Content-Type": "application/json"
+            "Authorization": f"Bearer {GROQ_API_KEY}",
+            "Content-Type": "application/json",
         },
         json={
             "model": GROQ_MODEL,
             "messages": messages,
             "max_tokens": max_tokens,
-            "temperature": temperature
+            "temperature": temperature,
         },
-        timeout=90
+        timeout=(15, 100),
     )
-
-    if response.status_code >= 400:
+    if r.status_code >= 400:
         raise RuntimeError(
-            f"Groq returned HTTP {response.status_code}"
+            f"Groq API {r.status_code}: {r.text[:300]}"
         )
+    return r.json()["choices"][0]["message"]["content"].strip()
 
-    data = response.json()
-    return data["choices"][0]["message"]["content"].strip()
+SYSTEM = (
+    "أنت ODAI AI، مساعد مصري ذكي. "
+    "تحدث بالعربية المصرية عند ملاءمة ذلك. "
+    "كن واضحًا وصادقًا ولا تدّع تنفيذ شيء لم تنفذه."
+)
 
-
-def ask_ai(user_id, prompt):
-    messages = [{
-        "role": "system",
-        "content": (
-            "أنت ODAI AI، مساعد ذكي تتحدث باللهجة المصرية "
-            "الواضحة. أجب بدقة وبشكل مباشر. لا تدّع تنفيذ "
-            "أي شيء لم تنفذه."
-        )
-    }]
-
-    messages.extend(get_history(user_id))
-    messages.append({"role": "user", "content": prompt})
-
-    return groq_call(messages, 1800)
-
-
-# ==========================================
-# TELEGRAM KEYBOARDS
-# ==========================================
-
-def main_keyboard(user_id):
-    kb = types.ReplyKeyboardMarkup(
-        resize_keyboard=True,
-        row_width=2
+def ask(uid, prompt):
+    return groq(
+        [{"role": "system", "content": SYSTEM}]
+        + history(uid)
+        + [{"role": "user", "content": prompt}]
     )
 
-    kb.add("💬 محادثة جديدة", "🎮 Game Studio")
-    kb.add("💎 اشتراك Plus", "👤 اشتراكي")
-    kb.add("📚 محادثاتي", "🧹 مسح المحادثة")
-    kb.add("ℹ️ المساعدة")
+# ================= TELEGRAM =================
 
-    if user_id == OWNER_ID:
-        kb.add("👑 لوحة المالك")
+bot = telebot.TeleBot(TOKEN, threaded=True, num_threads=8)
+app = Flask(__name__)
 
-    return kb
+def keyboard(uid):
+    k = types.ReplyKeyboardMarkup(resize_keyboard=True)
+    k.row("💬 محادثة جديدة", "🎮 استوديو الألعاب")
+    k.row("📚 محادثاتي", "🧹 مسح المحادثة")
+    k.row("ℹ️ المساعدة", "🤖 عن ODAI")
+    if uid == OWNER_ID:
+        k.row("👑 لوحة المالك")
+    return k
 
-
-def studio_keyboard():
-    kb = types.InlineKeyboardMarkup()
-    kb.add(types.InlineKeyboardButton(
+def send_studio(chat_id):
+    if not APP_URL:
+        bot.send_message(
+            chat_id,
+            "ضيف APP_URL في Render برابط الخدمة HTTPS الأول."
+        )
+        return
+    k = types.InlineKeyboardMarkup()
+    k.add(types.InlineKeyboardButton(
         "🎮 افتح استوديو الألعاب",
         web_app=types.WebAppInfo(url=APP_URL + "/games")
     ))
-    return kb
-
-
-def owner_keyboard():
-    kb = types.InlineKeyboardMarkup(row_width=2)
-    kb.add(
-        types.InlineKeyboardButton(
-            "📊 الإحصائيات",
-            callback_data="admin:stats"
-        ),
-        types.InlineKeyboardButton(
-            "🎮 الألعاب",
-            callback_data="admin:games"
-        )
+    bot.send_message(
+        chat_id,
+        "🎮 استوديو ODAI\nأنشئ لعبتك وجربها وعدّلها واحفظها.",
+        reply_markup=k
     )
-    kb.add(types.InlineKeyboardButton(
-        "💳 طلبات الدفع المعلقة",
-        callback_data="admin:payments"
-    ))
-    return kb
 
-
-# ==========================================
-# START AND COMMANDS
-# ==========================================
+def owner_panel(chat_id):
+    with database() as con:
+        users = con.execute("SELECT COUNT(*) n FROM users").fetchone()["n"]
+        msgs = con.execute("SELECT COUNT(*) n FROM messages").fetchone()["n"]
+        games = con.execute("SELECT COUNT(*) n FROM games").fetchone()["n"]
+        blocked = con.execute("SELECT COUNT(*) n FROM blocked").fetchone()["n"]
+    bot.send_message(
+        chat_id,
+        f"👑 لوحة المالك\n\n"
+        f"👥 المستخدمون: {users}\n"
+        f"💬 الرسائل المحفوظة: {msgs}\n"
+        f"🎮 الألعاب: {games}\n"
+        f"🚫 المحظورون: {blocked}\n"
+        f"🗄️ قاعدة البيانات: {DB_PATH}\n"
+        f"⚙️ الإصدار: {VERSION}"
+    )
 
 @bot.message_handler(commands=["start", "help"])
-def start(message):
-    register_user(message.from_user)
-
+def start(m):
+    register(m.from_user)
     bot.send_message(
-        message.chat.id,
-        "╔══════ ODAI AI ══════╗\n\n"
+        m.chat.id,
         "أهلاً بيك في ODAI AI 🤖\n\n"
-        "💬 اسأل الذكاء الاصطناعي.\n"
-        "🎮 أنشئ ألعابك وجربها.\n"
-        "💎 تابع اشتراكك.\n\n"
-        "FREE: خمس رسائل يوميًا.\n"
-        "FREE: لعبتان جديدتان يوميًا.\n"
-        "╚════════════════════╝",
-        reply_markup=main_keyboard(message.from_user.id)
+        "💬 اسألني أي سؤال.\n"
+        "🎮 أنشئ ألعاب وجربها وعدّلها.\n"
+        "📚 محادثاتك بتتحفظ.\n"
+        "🆓 مجاني بالكامل بدون اشتراكات.",
+        reply_markup=keyboard(m.from_user.id)
     )
 
-
-@bot.message_handler(commands=["games"])
-def games_command(message):
-    register_user(message.from_user)
-    bot.send_message(
-        message.chat.id,
-        "🎮 افتح ODAI GAME STUDIO:",
-        reply_markup=studio_keyboard()
-    )
-
+@bot.message_handler(commands=["clear"])
+def clear_cmd(m):
+    clear_history(m.from_user.id)
+    bot.send_message(m.chat.id, "تم مسح المحادثة.")
 
 @bot.message_handler(commands=["owner"])
-def owner_command(message):
-    if message.from_user.id != OWNER_ID:
+def owner_cmd(m):
+    if m.from_user.id == OWNER_ID:
+        owner_panel(m.chat.id)
+
+@bot.message_handler(commands=["block"])
+def block_cmd(m):
+    if m.from_user.id != OWNER_ID:
         return
-
-    bot.send_message(
-        message.chat.id,
-        "👑 لوحة إدارة ODAI AI",
-        reply_markup=owner_keyboard()
-    )
-
-
-@bot.message_handler(commands=["cancel"])
-def cancel_command(message):
-    set_state(message.from_user.id, None)
-    bot.send_message(message.chat.id, "تم إلغاء العملية.")
-
-
-# ==========================================
-# PAYMENT
-# ==========================================
-
-def payment_keyboard(request_id):
-    kb = types.InlineKeyboardMarkup()
-    kb.row(
-        types.InlineKeyboardButton(
-            "✅ قبول",
-            callback_data=f"pay:approve:{request_id}"
-        ),
-        types.InlineKeyboardButton(
-            "❌ رفض",
-            callback_data=f"pay:reject:{request_id}"
-        )
-    )
-    return kb
-
-
-@bot.message_handler(content_types=["photo"])
-def receive_photo(message):
-    user_id = message.from_user.id
-    register_user(message.from_user)
-
-    if get_state(user_id) != "waiting_receipt":
-        bot.reply_to(
-            message,
-            "افتح اشتراك Plus الأول لو عايز تبعت إيصال."
-        )
+    parts = m.text.split(maxsplit=2)
+    if len(parts) < 2 or not parts[1].isdigit():
+        bot.reply_to(m, "استخدم: /block USER_ID سبب اختياري")
         return
-
-    set_state(user_id, None)
-
-    file_id = message.photo[-1].file_id
-
-    with db() as con:
-        cur = con.execute("""
-            INSERT INTO payment_requests
-            (user_id, username, file_id, status, created_at)
-            VALUES (?, ?, ?, 'pending', ?)
-        """, (
-            user_id,
-            message.from_user.username or "",
-            file_id,
-            current_iso()
-        ))
-        request_id = cur.lastrowid
-
-    bot.send_message(
-        message.chat.id,
-        "✅ تم استلام صورة الإيصال.\n"
-        "سيتم مراجعة وصول المبلغ قبل تفعيل الاشتراك."
-    )
-
-    bot.send_photo(
-        OWNER_ID,
-        file_id,
-        caption=(
-            f"طلب اشتراك رقم #{request_id}\n"
-            f"المستخدم: {user_id}\n"
-            f"المبلغ: {PLUS_PRICE} جنيه\n"
-            "تحقق من وصول التحويل فعليًا قبل القبول."
-        ),
-        reply_markup=payment_keyboard(request_id)
-    )
-
-
-@bot.callback_query_handler(
-    func=lambda c: c.data.startswith("pay:")
-)
-def payment_callback(call):
-    if call.from_user.id != OWNER_ID:
-        bot.answer_callback_query(
-            call.id, "للمالك فقط", show_alert=True
+    uid = int(parts[1])
+    reason = parts[2] if len(parts) > 2 else ""
+    with database() as con:
+        con.execute(
+            "INSERT OR REPLACE INTO blocked(user_id,reason) VALUES(?,?)",
+            (uid, reason)
         )
+    bot.reply_to(m, "تم حظر المستخدم.")
+
+@bot.message_handler(commands=["unblock"])
+def unblock_cmd(m):
+    if m.from_user.id != OWNER_ID:
         return
-
-    try:
-        _, action, raw_id = call.data.split(":")
-        request_id = int(raw_id)
-    except Exception:
-        bot.answer_callback_query(call.id, "طلب غير صالح.")
+    parts = m.text.split()
+    if len(parts) != 2 or not parts[1].isdigit():
+        bot.reply_to(m, "استخدم: /unblock USER_ID")
         return
-
-    if action not in ("approve", "reject"):
-        bot.answer_callback_query(call.id, "إجراء غير صالح.")
-        return
-
-    with db() as con:
-        req = con.execute("""
-            SELECT * FROM payment_requests
-            WHERE id=? AND status='pending'
-        """, (request_id,)).fetchone()
-
-        if not req:
-            bot.answer_callback_query(
-                call.id,
-                "الطلب تمت مراجعته بالفعل."
-            )
-            return
-
-        user_id = req["user_id"]
-
-        if action == "approve":
-            user = con.execute(
-                "SELECT premium_until FROM users WHERE user_id=?",
-                (user_id,)
-            ).fetchone()
-
-            expiry = None
-            if user and user["premium_until"]:
-                try:
-                    expiry = datetime.fromisoformat(
-                        user["premium_until"]
-                    )
-                except Exception:
-                    pass
-
-            start_date = (
-                expiry if expiry and expiry > current_time()
-                else current_time()
-            )
-
-            new_expiry = (
-                start_date + timedelta(days=PLUS_DAYS)
-            ).isoformat()
-
-            con.execute("""
-                UPDATE users SET premium_until=?
-                WHERE user_id=?
-            """, (new_expiry, user_id))
-
-            new_status = "approved"
-
-        else:
-            new_status = "rejected"
-
-        updated = con.execute("""
-            UPDATE payment_requests
-            SET status=?, reviewed_at=?
-            WHERE id=? AND status='pending'
-        """, (
-            new_status, current_iso(), request_id
-        ))
-
-        if updated.rowcount != 1:
-            bot.answer_callback_query(
-                call.id, "تمت مراجعة الطلب بالفعل."
-            )
-            return
-
-    bot.answer_callback_query(call.id, "تمت المراجعة.")
-
-    if action == "approve":
-        bot.send_message(
-            user_id,
-            f"🎉 تم تفعيل PLUS لمدة {PLUS_DAYS} يومًا."
-        )
-    else:
-        bot.send_message(
-            user_id,
-            "تم رفض طلب الاشتراك. يمكنك التواصل مع المسؤول."
-        )
-
-
-# ==========================================
-# OWNER PANEL
-# ==========================================
-
-@bot.callback_query_handler(
-    func=lambda c: c.data.startswith("admin:")
-)
-def admin_callback(call):
-    if call.from_user.id != OWNER_ID:
-        bot.answer_callback_query(
-            call.id, "للمالك فقط", show_alert=True
-        )
-        return
-
-    action = call.data.split(":", 1)[1]
-
-    with db() as con:
-        users = con.execute(
-            "SELECT COUNT(*) n FROM users"
-        ).fetchone()["n"]
-
-        games = con.execute(
-            "SELECT COUNT(*) n FROM games"
-        ).fetchone()["n"]
-
-        pending = con.execute("""
-            SELECT COUNT(*) n FROM payment_requests
-            WHERE status='pending'
-        """).fetchone()["n"]
-
-    if action == "stats":
-        text = (
-            "📊 إحصائيات ODAI AI\n\n"
-            f"👥 المستخدمون: {users}\n"
-            f"🎮 الألعاب: {games}\n"
-            f"💳 طلبات الدفع المعلقة: {pending}"
-        )
-
-    elif action == "games":
-        text = f"🎮 إجمالي الألعاب المحفوظة: {games}"
-
-    elif action == "payments":
-        text = f"💳 طلبات الدفع المعلقة: {pending}"
-
-    else:
-        text = "قسم غير معروف."
-
-    bot.answer_callback_query(call.id)
-    bot.send_message(call.message.chat.id, text)
-
-
-# ==========================================
-# TEXT MESSAGES
-# ==========================================
+    with database() as con:
+        con.execute("DELETE FROM blocked WHERE user_id=?", (int(parts[1]),))
+    bot.reply_to(m, "تم رفع الحظر.")
 
 @bot.message_handler(content_types=["text"])
-def handle_text(message):
-    user = message.from_user
-    user_id = user.id
-    text = (message.text or "").strip()
+def text_handler(m):
+    uid = m.from_user.id
+    txt = (m.text or "").strip()
+    register(m.from_user)
 
-    register_user(user)
-
-    if text == "🎮 Game Studio":
-        bot.send_message(
-            message.chat.id,
-            "🎮 ODAI GAME STUDIO\n"
-            "أنشئ لعبتك وجربها من داخل تيليجرام.",
-            reply_markup=studio_keyboard()
-        )
+    if is_blocked(uid):
+        bot.reply_to(m, "حسابك غير متاح حاليًا.")
         return
 
-    if text == "👑 لوحة المالك":
-        if user_id == OWNER_ID:
-            owner_command(message)
+    if txt == "👑 لوحة المالك":
+        if uid == OWNER_ID:
+            owner_panel(m.chat.id)
         return
-
-    if text == "💎 اشتراك Plus":
-        set_state(user_id, "waiting_receipt")
-        bot.send_message(
-            message.chat.id,
-            f"💎 ODAI PLUS\n"
-            f"السعر: {PLUS_PRICE} جنيه لمدة {PLUS_DAYS} يومًا.\n"
-            f"رقم التحويل: {PAYMENT_NUMBER}\n\n"
-            "بعد التحويل أرسل صورة الإيصال.\n"
-            "⚠️ التفعيل بعد التحقق الفعلي من وصول المبلغ.\n"
-            "لا ترسل كلمات مرور أو بيانات دخول."
-        )
+    if txt == "🎮 استوديو الألعاب":
+        send_studio(m.chat.id)
         return
-
-    if text == "👤 اشتراكي":
-        with db() as con:
-            row = con.execute(
-                "SELECT premium_until FROM users WHERE user_id=?",
-                (user_id,)
-            ).fetchone()
-
-        if is_plus(user_id):
-            bot.send_message(
-                message.chat.id,
-                "👑 PLUS فعال حتى:\n" + row["premium_until"]
-            )
+    if txt == "🧹 مسح المحادثة":
+        clear_history(uid)
+        bot.reply_to(m, "اتمسحت المحادثة.")
+        return
+    if txt == "📚 محادثاتي":
+        h = history(uid)
+        if not h:
+            bot.reply_to(m, "مفيش محادثات محفوظة لسه.")
         else:
-            bot.send_message(
-                message.chat.id,
-                "🆓 أنت على الباقة المجانية.\n"
-                f"الرسائل: {FREE_DAILY_MESSAGES} يوميًا.\n"
-                f"الألعاب: {FREE_DAILY_GAMES} يوميًا."
-            )
+            lines = []
+            for x in h[-8:]:
+                label = "أنت" if x["role"] == "user" else "ODAI"
+                lines.append(f"{label}: {x['content'][:350]}")
+            bot.send_message(m.chat.id, "\n\n".join(lines)[:3900])
         return
-
-    if text == "📚 محادثاتي":
-        history = get_history(user_id)
-
-        if not history:
-            bot.send_message(
-                message.chat.id,
-                "لا توجد محادثات محفوظة."
-            )
-            return
-
-        output = []
-        for item in history[-6:]:
-            name = "أنت" if item["role"] == "user" else "ODAI"
-            output.append(
-                f"{name}: {item['content'][:250]}"
-            )
-
-        bot.send_message(
-            message.chat.id,
-            "\n\n".join(output)[:4000]
+    if txt == "💬 محادثة جديدة":
+        bot.reply_to(m, "ابعت سؤالك الجديد 👇")
+        return
+    if txt == "ℹ️ المساعدة":
+        bot.reply_to(
+            m, "ابعت سؤالك مباشرة.\n"
+            "لإنشاء أو تعديل الألعاب افتح 🎮 استوديو الألعاب."
         )
         return
-
-    if text == "🧹 مسح المحادثة":
-        clear_history(user_id)
-        bot.send_message(
-            message.chat.id,
-            "تم مسح سجل المحادثة."
-        )
+    if txt == "🤖 عن ODAI":
+        bot.reply_to(m, f"ODAI AI {VERSION}\nمجاني بالكامل.")
+        return
+    if txt.startswith("/"):
+        bot.reply_to(m, "الأمر غير معروف. اكتب /start.")
+        return
+    if len(txt) > 6000:
+        bot.reply_to(m, "الرسالة طويلة؛ اختصرها شوية.")
         return
 
-    if text == "ℹ️ المساعدة":
-        bot.send_message(
-            message.chat.id,
-            "💬 اكتب سؤالك للمساعد.\n"
-            "🎮 اضغط Game Studio لإنشاء لعبة.\n"
-            "/games لفتح الاستوديو.\n"
-            "/cancel لإلغاء العملية."
-        )
-        return
-
-    if text == "💬 محادثة جديدة":
-        bot.send_message(
-            message.chat.id,
-            "اكتب سؤالك الجديد 👇"
-        )
-        return
-
-    if get_state(user_id) == "waiting_receipt":
-        bot.send_message(
-            message.chat.id,
-            "أرسل صورة الإيصال أو /cancel للإلغاء."
-        )
-        return
-
-    if text.startswith("/"):
-        bot.send_message(
-            message.chat.id,
-            "الأمر غير معروف. استخدم /help"
-        )
-        return
-
-    if not is_plus(user_id):
-        allowed, remaining = use_daily_limit(
-            "daily_usage",
-            user_id,
-            FREE_DAILY_MESSAGES
-        )
-
-        if not allowed:
-            bot.send_message(
-                message.chat.id,
-                "وصلت للحد المجاني اليومي للرسائل."
-            )
-            return
-    else:
-        remaining = None
-
-    wait = bot.send_message(
-        message.chat.id,
-        "⏳ ODAI AI بيفكر..."
-    )
-
+    wait = bot.send_message(m.chat.id, "⏳ بفكر في إجابتك...")
     try:
-        answer = ask_ai(user_id, text)
-
-        save_message(user_id, "user", text)
-        save_message(user_id, "assistant", answer)
-
-        if remaining is not None:
-            answer += f"\n\n🆓 المتبقي اليوم: {remaining}"
-
+        answer = ask(uid, txt)
+        save_message(uid, "user", txt)
+        save_message(uid, "assistant", answer)
         bot.edit_message_text(
-            answer[:4000],
-            message.chat.id,
-            wait.message_id
+            answer[:4000], m.chat.id, wait.message_id
         )
+    except Exception as e:
+        log.exception("AI error")
+        msg = "حصل خطأ في الاتصال بالذكاء الاصطناعي. جرّب بعد شوية."
+        if uid == OWNER_ID:
+            msg += "\n\n" + str(e)[:500]
+        try:
+            bot.edit_message_text(msg, m.chat.id, wait.message_id)
+        except Exception:
+            bot.send_message(m.chat.id, msg)
 
-    except Exception as exc:
-        app.logger.exception("AI request failed")
-
-        bot.edit_message_text(
-            "⚠️ حصل خطأ مؤقت في الاتصال. حاول مرة أخرى.",
-            message.chat.id,
-            wait.message_id
-        )
-
-        if user_id == OWNER_ID:
-            bot.send_message(
-                OWNER_ID,
-                "AI error: " + str(exc)[:400]
-            )
-
-
-# ==========================================
-# TELEGRAM MINI APP AUTH
-# ==========================================
+# ================= MINI APP AUTH =================
 
 def verify_init_data(init_data):
     if not init_data:
         return None
-
     try:
-        data = dict(parse_qsl(
-            init_data,
-            keep_blank_values=True
-        ))
-
-        received_hash = data.pop("hash", None)
-
-        if not received_hash:
+        values = dict(parse_qsl(init_data, keep_blank_values=True))
+        received = values.pop("hash", None)
+        if not received:
             return None
 
-        auth_date = int(data.get("auth_date", "0"))
-
-        if time.time() - auth_date > 3600:
-            return None
-
-        check_string = "\n".join(
-            f"{key}={value}"
-            for key, value in sorted(data.items())
+        check = "\n".join(
+            f"{k}={v}" for k, v in sorted(values.items())
         )
-
         secret = hmac.new(
-            b"WebAppData",
-            TOKEN.encode(),
-            hashlib.sha256
+            b"WebAppData", TOKEN.encode(), hashlib.sha256
         ).digest()
-
         calculated = hmac.new(
-            secret,
-            check_string.encode(),
-            hashlib.sha256
+            secret, check.encode(), hashlib.sha256
         ).hexdigest()
 
-        if not hmac.compare_digest(
-            calculated, received_hash
-        ):
+        if not hmac.compare_digest(calculated, received):
             return None
 
-        user_data = json.loads(data["user"])
-        return int(user_data["id"])
+        auth_date = int(values.get("auth_date", "0"))
+        current = int(time.time())
+        if current - auth_date > 86400 or auth_date > current + 60:
+            return None
 
+        user = json.loads(values.get("user", "{}"))
+        uid = int(user.get("id", 0))
+        return uid or None
     except Exception:
         return None
 
+def api_auth():
+    data = request.get_json(silent=True) or {}
+    uid = verify_init_data(data.get("initData", ""))
+    if uid and is_blocked(uid):
+        return None, data
+    return uid, data
 
-def authenticated_user():
-    init_data = request.headers.get(
-        "X-Telegram-Init-Data", ""
-    )
+# ================= GAME STUDIO UI =================
 
-    user_id = verify_init_data(init_data)
-
-    if not user_id:
-        abort(401)
-
-    with db() as con:
-        row = con.execute(
-            "SELECT user_id FROM users WHERE user_id=?",
-            (user_id,)
-        ).fetchone()
-
-    if not row:
-        abort(403)
-
-    return user_id
-
-
-# ==========================================
-# GAME GENERATION
-# ==========================================
-
-GAME_SYSTEM = """
-You create small, playable browser games for ODAI GAME STUDIO.
-
-Return ONLY valid JSON:
-{
-  "title": "Game title",
-  "description": "Short description",
-  "html": "<!DOCTYPE html> ... complete game ..."
-}
-
-Rules:
-- Use HTML, CSS and vanilla JavaScript.
-- Make the game playable on mobile and desktop.
-- Include controls and instructions.
-- Include a restart button.
-- Keep all code inside the HTML document.
-- Do not use external libraries, external scripts or external fonts.
-- Do not use network requests, fetch, XMLHttpRequest, WebSocket,
-  cookies, localStorage, sessionStorage, or external APIs.
-- Do not access Telegram data, server data, credentials or secrets.
-- Do not include malware, phishing, data theft or dangerous instructions.
-- Use a general-audience theme.
-- Keep the game reasonably small.
-- Return JSON only, no Markdown.
-"""
-
-
-def make_game(prompt):
-    result = groq_call(
-        [
-            {"role": "system", "content": GAME_SYSTEM},
-            {"role": "user", "content": prompt[:2000]}
-        ],
-        max_tokens=6500,
-        temperature=0.8
-    )
-
-    result = re.sub(
-        r"^```(?:json)?\s*",
-        "",
-        result.strip()
-    )
-    result = re.sub(r"\s*```$", "", result)
-
-    data = json.loads(result)
-
-    title = str(data.get("title", "لعبتي"))[:80]
-    description = str(
-        data.get("description", "")
-    )[:300]
-    html = str(data.get("html", ""))
-
-    if not html or len(html) > 60000:
-        raise ValueError("Invalid game size")
-
-    if "<html" not in html.lower():
-        raise ValueError("Missing HTML document")
-
-    # رفض بعض الأنماط غير المسموح بها.
-    forbidden = re.search(
-        r"<script[^>]+src\s*=|<iframe|<object|<embed|"
-        r"\b(fetch|XMLHttpRequest|WebSocket)\b|"
-        r"\blocalStorage\b|\bsessionStorage\b",
-        html,
-        re.IGNORECASE
-    )
-
-    if forbidden:
-        raise ValueError("Unsupported game code")
-
-    return title, description, html
-
-
-# ==========================================
-# GAME STUDIO PAGE
-# ==========================================
-
-GAME_PAGE = r"""
-<!DOCTYPE html>
+PAGE = r"""
+<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport"
-content="width=device-width,initial-scale=1,maximum-scale=1">
-
-<title>ODAI GAME STUDIO</title>
-
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-
+<title>ODAI Game Studio</title>
 <style>
 *{box-sizing:border-box}
-body{
- margin:0;padding:15px;background:#090d18;
- color:white;font-family:Arial,sans-serif
-}
-.main{max-width:850px;margin:auto}
-.header{
- padding:23px;border-radius:20px;
- background:linear-gradient(120deg,#4820a5,#087f9d);
- margin-bottom:15px
-}
-.header h1{margin:0 0 8px}
-.panel{
- background:#141c2c;border:1px solid #293750;
- border-radius:17px;padding:16px;margin-bottom:15px
-}
-textarea{
- width:100%;height:120px;resize:vertical;
- padding:13px;border-radius:12px;
- background:#091321;color:white;
- border:1px solid #34425a;font-size:15px
-}
-button{
- border:0;border-radius:12px;padding:13px;
- font-size:15px;font-weight:bold;cursor:pointer
-}
-.primary{
- background:#7955ed;color:white;width:100%;
- margin-top:12px
-}
-.secondary{background:#263750;color:white}
-.danger{background:#753447;color:white}
+body{margin:0;padding:15px;background:#0b1020;color:#f5f6ff;font-family:Arial}
+main{max-width:850px;margin:auto}
+header,.box{background:#171f36;border:1px solid #303d60;border-radius:17px;padding:16px;margin-bottom:13px}
+header{background:linear-gradient(130deg,#293b78,#582a77)}
+h2{margin:0 0 8px}
+p{line-height:1.6;color:#d4dbf4}
+input,textarea{width:100%;padding:13px;border-radius:11px;border:1px solid #405078;background:#0e172b;color:white;margin:7px 0;font-size:16px}
+textarea{min-height:105px}
+button{padding:12px 15px;border:0;border-radius:11px;background:#6b5cff;color:white;font-weight:bold;margin:4px;cursor:pointer}
+button.alt{background:#304365}
+button.red{background:#9b3850}
 button:disabled{opacity:.5}
-.status{font-size:13px;color:#b6c5df;margin-top:12px}
-iframe{
- width:100%;height:520px;border:0;
- background:white;border-radius:12px
-}
-.row{display:flex;gap:8px;margin-top:12px}
-.row button{flex:1}
-.card{
- background:#0b1423;padding:13px;
- border:1px solid #293750;
- border-radius:12px;margin-top:10px
-}
-.small{font-size:12px;color:#a6b5d0;margin-top:5px}
+iframe{width:100%;height:430px;background:white;border:0;border-radius:12px}
+.muted{color:#aab6d4;font-size:13px}
+#status{color:#a9edc1;min-height:24px}
+.game{padding:10px;border-bottom:1px solid #33415f}
 </style>
 </head>
-
 <body>
-<div class="main">
+<main>
+<header>
+<h2>🎮 ODAI Game Studio</h2>
+<p>أنشئ لعبتك، جرّبها، وبعدها اطلب تعديلات عليها بالعربي.</p>
+</header>
 
- <div class="header">
-  <h1>🎮 ODAI GAME STUDIO</h1>
-  <div>اكتب فكرتك وخلي الذكاء الاصطناعي يصمم لعبتك.</div>
- </div>
+<section class="box">
+<h3>✨ إنشاء لعبة جديدة</h3>
+<input id="title" maxlength="55" placeholder="اسم اللعبة">
+<textarea id="prompt" maxlength="1200" placeholder="اوصف لعبتك بالتفصيل: طريقة اللعب، الألوان، المراحل، الشخصيات..."></textarea>
+<button id="generate">إنشاء اللعبة</button>
+</section>
 
- <div class="panel">
-  <h3>✨ إنشاء لعبة جديدة</h3>
+<section class="box">
+<h3>🛠️ تعديل اللعبة الحالية</h3>
+<p class="muted">مثال: ضيف مرحلة جديدة، غيّر شكل اللاعب، زوّد صعوبة اللعبة، أصلح زر البداية.</p>
+<textarea id="editPrompt" maxlength="900" placeholder="اكتب التعديل المطلوب..."></textarea>
+<button id="edit">نفّذ التعديل</button>
+</section>
 
-  <textarea id="prompt"
-  placeholder="مثال: اعمل لعبة سيارات فيها 3 مراحل ونظام نقاط..."></textarea>
+<section class="box">
+<h3>🕹️ تجربة اللعبة</h3>
+<iframe id="preview" sandbox="allow-scripts" title="معاينة اللعبة"></iframe>
+<button class="alt" id="refresh">إعادة تشغيل اللعبة</button>
+<button id="save">حفظ اللعبة</button>
+<div id="status"></div>
+</section>
 
-  <button class="primary" id="generate"
-  onclick="generateGame()">🚀 إنشاء اللعبة</button>
-
-  <div class="status" id="status">
-   اكتب وصف اللعبة واضغط إنشاء.
-  </div>
- </div>
-
- <div class="panel" id="previewPanel" hidden>
-  <h3 id="gameTitle">لعبتي</h3>
-
-  <iframe id="preview"
-  title="Game preview"
-  sandbox="allow-scripts"></iframe>
-
-  <div class="row">
-   <button class="secondary" onclick="restartGame()">
-    🔄 إعادة التشغيل
-   </button>
-
-   <button class="primary" style="margin:0"
-   onclick="saveGame()">💾 حفظ اللعبة</button>
-  </div>
- </div>
-
- <div class="panel">
-  <h3>🕹️ ألعابي المحفوظة</h3>
-  <div id="games">جاري التحميل...</div>
- </div>
-
-</div>
+<section class="box">
+<h3>📚 ألعابي المحفوظة</h3>
+<div id="games">تحميل...</div>
+</section>
+</main>
 
 <script>
-const tg=window.Telegram.WebApp;
-tg.ready();
-tg.expand();
+const tg=window.Telegram?.WebApp;
+tg?.ready();tg?.expand();
 
-let currentGame=null;
+let currentHtml="";
+let currentTitle="لعبتي";
 let currentId=null;
 
-function headers(){
- return {
-  "Content-Type":"application/json",
-  "X-Telegram-Init-Data":tg.initData
- };
-}
+const $=id=>document.getElementById(id);
+const status=(s)=>$("status").textContent=s;
 
-function setStatus(text){
- document.getElementById("status").textContent=text;
-}
-
-async function post(url,data){
- const response=await fetch(url,{
+async function api(path,body={}){
+ const r=await fetch(path,{
   method:"POST",
-  headers:headers(),
-  body:JSON.stringify(data)
+  headers:{"Content-Type":"application/json"},
+  body:JSON.stringify({...body,initData:tg?.initData||""})
  });
-
- const result=await response.json();
-
- if(!response.ok){
-  throw new Error(result.error||"حدث خطأ");
- }
-
- return result;
+ const d=await r.json();
+ if(!r.ok)throw new Error(d.error||"حصل خطأ");
+ return d;
 }
 
-async function generateGame(){
- const prompt=document.getElementById("prompt").value.trim();
+function preview(html){
+ currentHtml=html;
+ $("preview").srcdoc=html;
+}
 
- if(prompt.length<8){
-  setStatus("اكتب وصفًا أطول للعبة.");
-  return;
- }
-
- const button=document.getElementById("generate");
- button.disabled=true;
- setStatus("⏳ جاري تصميم لعبتك...");
-
+$("generate").onclick=async()=>{
+ const prompt=$("prompt").value.trim();
+ if(prompt.length<8){status("اكتب وصف اللعبة الأول.");return}
+ $("generate").disabled=true;
+ status("⏳ جاري إنشاء اللعبة...");
  try{
-  const data=await post(
-   "/api/games/generate",{prompt}
-  );
-
-  currentGame=data;
-  currentId=null;
-  showGame(data);
-  setStatus("✅ اللعبة جاهزة للتجربة!");
-  loadGames();
-
- }catch(error){
-  setStatus("⚠️ "+error.message);
- }finally{
-  button.disabled=false;
- }
-}
-
-function showGame(data){
- document.getElementById("previewPanel").hidden=false;
- document.getElementById("gameTitle").textContent=data.title;
-
- // CSP إضافي داخل معاينة اللعبة.
- const csp='<meta http-equiv="Content-Security-Policy" '+
- 'content="default-src \'none\'; script-src \'unsafe-inline\'; '+
- 'style-src \'unsafe-inline\'; img-src data: blob:; '+
- 'font-src \'none\'; connect-src \'none\'; '+
- 'form-action \'none\'; object-src \'none\';">';
-
- let html=data.html;
-
- if(/<head[^>]*>/i.test(html)){
-  html=html.replace(/<head[^>]*>/i,match=>match+csp);
- }else{
-  html=csp+html;
- }
-
- document.getElementById("preview").srcdoc=html;
- document.getElementById("previewPanel")
- .scrollIntoView({behavior:"smooth"});
-}
-
-function restartGame(){
- if(currentGame){
-  showGame(currentGame);
- }
-}
-
-async function saveGame(){
- if(!currentGame)return;
-
- try{
-  const data=await post("/api/games/save",{
-   id:currentId,
-   title:currentGame.title,
-   description:currentGame.description,
-   html:currentGame.html
+  const d=await api("/api/games/generate",{
+   title:$("title").value.trim(),
+   prompt
   });
+  currentTitle=d.title;
+  currentId=null;
+  preview(d.html);
+  status("✅ اللعبة جاهزة للتجربة.");
+ }catch(e){status("⚠️ "+e.message)}
+ finally{$("generate").disabled=false}
+};
 
-  currentId=data.id;
-  setStatus("💾 تم حفظ اللعبة.");
+$("edit").onclick=async()=>{
+ const instruction=$("editPrompt").value.trim();
+ if(!currentHtml){status("أنشئ لعبة أو افتح لعبة محفوظة الأول.");return}
+ if(instruction.length<3){status("اكتب التعديل المطلوب.");return}
+ $("edit").disabled=true;
+ status("🛠️ جاري تعديل اللعبة...");
+ try{
+  const d=await api("/api/games/edit",{
+   html:currentHtml,
+   title:currentTitle,
+   instruction
+  });
+  preview(d.html);
+  currentId=null;
+  status("✅ تم التعديل. جرّب اللعبة واحفظ النسخة الجديدة.");
+ }catch(e){status("⚠️ "+e.message)}
+ finally{$("edit").disabled=false}
+};
+
+$("refresh").onclick=()=>{
+ if(currentHtml)preview(currentHtml);
+};
+
+$("save").onclick=async()=>{
+ if(!currentHtml){status("مفيش لعبة للحفظ.");return}
+ try{
+  const d=await api("/api/games/save",{
+   id:currentId,
+   title:currentTitle,
+   html:currentHtml
+  });
+  currentId=d.id;
+  status("💾 تم حفظ اللعبة.");
   loadGames();
-
- }catch(error){
-  setStatus("⚠️ "+error.message);
- }
-}
+ }catch(e){status("⚠️ "+e.message)}
+};
 
 async function loadGames(){
- const box=document.getElementById("games");
-
+ const box=$("games");
  try{
-  const response=await fetch("/api/games/list",{
-   headers:headers()
-  });
-
-  const data=await response.json();
-
-  if(!response.ok){
-   throw new Error(data.error||"تعذر التحميل");
-  }
-
-  if(!data.games.length){
-   box.textContent="لا توجد ألعاب محفوظة حتى الآن.";
-   return;
-  }
-
-  box.replaceChildren();
-
-  data.games.forEach(game=>{
-   const card=document.createElement("div");
-   card.className="card";
-
-   const title=document.createElement("b");
-   title.textContent=game.title;
-
-   const date=document.createElement("div");
-   date.className="small";
-   date.textContent=game.updated_at;
-
+  const d=await api("/api/games/list");
+  box.innerHTML="";
+  if(!d.games.length){box.textContent="لسه مفيش ألعاب محفوظة.";return}
+  d.games.forEach(g=>{
    const row=document.createElement("div");
-   row.className="row";
-
+   row.className="game";
+   const name=document.createElement("b");
+   name.textContent=g.title;
    const open=document.createElement("button");
-   open.className="secondary";
-   open.textContent="▶️ تجربة";
-   open.onclick=()=>openGame(game.id);
-
+   open.className="alt";open.textContent="فتح";
+   open.onclick=async()=>{
+    try{
+     const x=await api("/api/games/get",{id:g.id});
+     currentId=x.id;currentTitle=x.title;preview(x.html);
+     status("تم فتح اللعبة. اكتب تعديلك لو عايز تطورها.");
+    }catch(e){status(e.message)}
+   };
    const del=document.createElement("button");
-   del.className="danger";
-   del.textContent="🗑️ حذف";
-   del.onclick=()=>deleteGame(game.id);
-
-   row.append(open,del);
-   card.append(title,date,row);
-   box.append(card);
+   del.className="red";del.textContent="حذف";
+   del.onclick=async()=>{
+    if(!confirm("متأكد إنك عايز تحذف اللعبة؟"))return;
+    try{await api("/api/games/delete",{id:g.id});loadGames()}
+    catch(e){status(e.message)}
+   };
+   row.append(name,open,del);box.append(row);
   });
-
- }catch(error){
-  box.textContent="⚠️ "+error.message;
- }
+ }catch(e){box.textContent=e.message}
 }
-
-async function openGame(id){
- try{
-  const response=await fetch("/api/games/"+id,{
-   headers:headers()
-  });
-
-  const data=await response.json();
-
-  if(!response.ok){
-   throw new Error(data.error||"تعذر فتح اللعبة");
-  }
-
-  currentGame=data;
-  currentId=id;
-  showGame(data);
-  setStatus("تم فتح اللعبة المحفوظة.");
-
- }catch(error){
-  setStatus("⚠️ "+error.message);
- }
-}
-
-async function deleteGame(id){
- if(!confirm("هل تريد حذف اللعبة؟"))return;
-
- try{
-  await post("/api/games/delete",{id});
-  loadGames();
- }catch(error){
-  setStatus("⚠️ "+error.message);
- }
-}
-
 loadGames();
 </script>
 </body>
 </html>
 """
 
-
-# ==========================================
-# FLASK PAGES
-# ==========================================
-
 @app.get("/")
 def home():
     return "ODAI AI is running", 200
 
-
 @app.get("/health")
 def health():
-    return jsonify({
-        "status": "ok",
-        "service": "ODAI AI",
-        "studio": "enabled"
-    })
-
+    try:
+        with database() as con:
+            con.execute("SELECT 1")
+        return jsonify(status="ok", database="ok", version=VERSION)
+    except Exception as e:
+        return jsonify(status="error", error=str(e)[:200]), 500
 
 @app.get("/version")
 def version():
-    return jsonify({
-        "name": "ODAI AI",
-        "version": "GAME-STUDIO-1.0"
-    })
-
+    return jsonify(version=VERSION, model=GROQ_MODEL)
 
 @app.get("/games")
 def games_page():
-    return render_template_string(GAME_PAGE)
+    return render_template_string(PAGE)
 
+# ================= GAME GENERATION =================
 
-# ==========================================
-# GAME API
-# ==========================================
+GAME_SYSTEM = """
+You are a professional HTML5 game developer.
+Return ONLY complete HTML code, no markdown fences.
+Create a polished, playable, mobile-friendly game.
+Use inline CSS and JavaScript only.
+Do not use external libraries, URLs, network requests, fetch,
+tracking, login forms, credential collection, or redirects.
+Include instructions, clear controls, scoring where appropriate,
+and a restart button. Keep the full HTML below 22000 characters.
+"""
+
+def clean_html(raw):
+    raw = raw.strip()
+    raw = re.sub(r"^```(?:html)?\s*", "", raw, flags=re.I)
+    raw = re.sub(r"\s*```$", "", raw)
+    if "<html" not in raw.lower() and "<!doctype" not in raw.lower():
+        raw = "<!doctype html><html><head><meta charset='utf-8'></head><body>" + raw + "</body></html>"
+    if len(raw) > 22000:
+        raise ValueError("كود اللعبة كبير جدًا. قلل تفاصيل الطلب.")
+    return raw
 
 @app.post("/api/games/generate")
-def api_generate():
-    user_id = authenticated_user()
-    body = request.get_json(silent=True) or {}
-    prompt = str(body.get("prompt", "")).strip()
+def game_generate():
+    uid, data = api_auth()
+    if not uid:
+        return jsonify(error="افتح الاستوديو من زر تيليجرام."), 401
 
-    if len(prompt) < 8 or len(prompt) > 2000:
-        return jsonify({
-            "error": "وصف اللعبة يجب أن يكون بين 8 و2000 حرف."
-        }), 400
-
-    if not is_plus(user_id):
-        allowed, _ = use_daily_limit(
-            "game_usage",
-            user_id,
-            FREE_DAILY_GAMES
-        )
-
-        if not allowed:
-            return jsonify({
-                "error": "وصلت لحد إنشاء الألعاب المجاني اليومي."
-            }), 429
+    prompt = str(data.get("prompt", "")).strip()[:1200]
+    title = str(data.get("title", "")).strip()[:55] or "لعبتي"
+    if len(prompt) < 8:
+        return jsonify(error="وصف اللعبة قصير جدًا."), 400
 
     try:
-        title, description, html = make_game(prompt)
+        raw = groq([
+            {"role": "system", "content": GAME_SYSTEM},
+            {"role": "user", "content": f"Game name: {title}\nGame idea: {prompt}\nBuild the complete game."}
+        ], max_tokens=6000, temperature=0.45)
+        return jsonify(title=title, html=clean_html(raw))
+    except Exception as e:
+        log.exception("Game generation failed")
+        return jsonify(error=str(e)[:350]), 502
 
-        return jsonify({
-            "title": title,
-            "description": description,
-            "html": html
-        })
+@app.post("/api/games/edit")
+def game_edit():
+    uid, data = api_auth()
+    if not uid:
+        return jsonify(error="جلسة تيليجرام غير صالحة."), 401
 
-    except Exception:
-        app.logger.exception("Game generation failed")
-        return jsonify({
-            "error": "تعذر إنشاء اللعبة. جرب وصفًا أبسط."
-        }), 502
+    old_html = str(data.get("html", ""))
+    instruction = str(data.get("instruction", "")).strip()[:900]
+    title = str(data.get("title", "لعبتي"))[:55]
 
+    if not old_html or len(old_html) > 22000:
+        return jsonify(error="افتح لعبة صالحة الأول."), 400
+    if len(instruction) < 3:
+        return jsonify(error="اكتب التعديل المطلوب."), 400
+
+    try:
+        raw = groq([
+            {"role": "system", "content": GAME_SYSTEM + "\nModify the supplied existing game. Preserve working features unless asked to change them. Return the entire updated HTML document."},
+            {"role": "user", "content": (
+                f"Game title: {title}\n"
+                f"Requested changes: {instruction}\n\n"
+                f"Current HTML:\n{old_html}"
+            )}
+        ], max_tokens=6500, temperature=0.35)
+        return jsonify(html=clean_html(raw))
+    except Exception as e:
+        log.exception("Game edit failed")
+        return jsonify(error=str(e)[:350]), 502
+
+# ================= GAME STORAGE =================
 
 @app.post("/api/games/save")
-def api_save():
-    user_id = authenticated_user()
-    body = request.get_json(silent=True) or {}
+def game_save():
+    uid, data = api_auth()
+    if not uid:
+        return jsonify(error="جلسة غير صالحة."), 401
 
-    title = str(body.get("title", "لعبتي"))[:80]
-    description = str(body.get("description", ""))[:300]
-    html = str(body.get("html", ""))
+    title = str(data.get("title", "لعبتي"))[:55] or "لعبتي"
+    html = str(data.get("html", ""))
+    if not html or len(html) > 22000:
+        return jsonify(error="محتوى اللعبة غير صالح."), 400
 
-    if not html or len(html) > 60000:
-        return jsonify({"error": "ملف اللعبة غير صالح."}), 400
-
-    game_id = body.get("id")
-
-    with db() as con:
+    game_id = data.get("id")
+    with database() as con:
         if game_id:
-            row = con.execute("""
-                SELECT id FROM games
-                WHERE id=? AND user_id=?
-            """, (game_id, user_id)).fetchone()
-
-            if not row:
-                return jsonify({
-                    "error": "اللعبة غير موجودة."
-                }), 404
-
-            con.execute("""
-                UPDATE games
-                SET title=?, description=?, html=?, updated_at=?
-                WHERE id=? AND user_id=?
-            """, (
-                title, description, html,
-                current_iso(), game_id, user_id
-            ))
-
-            saved_id = game_id
-
-        else:
+            try:
+                game_id = int(game_id)
+            except Exception:
+                return jsonify(error="رقم اللعبة غير صحيح."), 400
             cur = con.execute("""
-                INSERT INTO games
-                (user_id, title, description, html,
-                 created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-            """, (
-                user_id, title, description, html,
-                current_iso(), current_iso()
-            ))
+                UPDATE games SET title=?,html=?,updated_at=?
+                WHERE id=? AND user_id=?
+            """, (title, html, now(), game_id, uid))
+            if cur.rowcount:
+                return jsonify(ok=True, id=game_id)
+        cur = con.execute("""
+            INSERT INTO games(user_id,title,html,created_at,updated_at)
+            VALUES(?,?,?,?,?)
+        """, (uid, title, html, now(), now()))
+        return jsonify(ok=True, id=cur.lastrowid)
 
-            saved_id = cur.lastrowid
-
-    return jsonify({"ok": True, "id": saved_id})
-
-
-@app.get("/api/games/list")
-def api_list():
-    user_id = authenticated_user()
-
-    with db() as con:
+@app.post("/api/games/list")
+def game_list():
+    uid, _ = api_auth()
+    if not uid:
+        return jsonify(error="جلسة غير صالحة."), 401
+    with database() as con:
         rows = con.execute("""
-            SELECT id, title, description, updated_at
-            FROM games
-            WHERE user_id=?
-            ORDER BY updated_at DESC
-            LIMIT 50
-        """, (user_id,)).fetchall()
+            SELECT id,title,updated_at FROM games
+            WHERE user_id=? ORDER BY id DESC LIMIT 50
+        """, (uid,)).fetchall()
+    return jsonify(games=[dict(r) for r in rows])
 
-    return jsonify({
-        "games": [dict(row) for row in rows]
-    })
-
-
-@app.get("/api/games/<int:game_id>")
-def api_get_game(game_id):
-    user_id = authenticated_user()
-
-    with db() as con:
+@app.post("/api/games/get")
+def game_get():
+    uid, data = api_auth()
+    if not uid:
+        return jsonify(error="جلسة غير صالحة."), 401
+    try:
+        gid = int(data.get("id"))
+    except Exception:
+        return jsonify(error="رقم اللعبة غير صحيح."), 400
+    with database() as con:
         row = con.execute("""
-            SELECT id, title, description, html
-            FROM games
+            SELECT id,title,html FROM games
             WHERE id=? AND user_id=?
-        """, (game_id, user_id)).fetchone()
-
+        """, (gid, uid)).fetchone()
     if not row:
-        return jsonify({
-            "error": "اللعبة غير موجودة."
-        }), 404
-
+        return jsonify(error="اللعبة غير موجودة."), 404
     return jsonify(dict(row))
 
-
 @app.post("/api/games/delete")
-def api_delete():
-    user_id = authenticated_user()
-    body = request.get_json(silent=True) or {}
-
+def game_delete():
+    uid, data = api_auth()
+    if not uid:
+        return jsonify(error="جلسة غير صالحة."), 401
     try:
-        game_id = int(body.get("id"))
+        gid = int(data.get("id"))
     except Exception:
-        return jsonify({"error": "رقم اللعبة غير صحيح."}), 400
+        return jsonify(error="رقم اللعبة غير صحيح."), 400
+    with database() as con:
+        cur = con.execute(
+            "DELETE FROM games WHERE id=? AND user_id=?", (gid, uid)
+        )
+    return jsonify(ok=cur.rowcount > 0)
 
-    with db() as con:
-        cur = con.execute("""
-            DELETE FROM games
-            WHERE id=? AND user_id=?
-        """, (game_id, user_id))
-
-    if cur.rowcount == 0:
-        return jsonify({
-            "error": "اللعبة غير موجودة."
-        }), 404
-
-    return jsonify({"ok": True})
-
-
-# ==========================================
-# START SERVER AND BOT
-# ==========================================
+# ================= START =================
 
 def run_flask():
-    app.run(
-        host="0.0.0.0",
-        port=PORT,
-        use_reloader=False,
-        threaded=True
-    )
+    app.run(host="0.0.0.0", port=PORT, threaded=True, use_reloader=False)
 
-
-def run_telegram():
+def run_bot():
     while True:
         try:
+            bot.remove_webhook()
             bot.infinity_polling(
                 timeout=30,
                 long_polling_timeout=30,
                 skip_pending=True
             )
         except Exception:
-            app.logger.exception("Telegram polling stopped")
+            log.exception("Telegram polling error")
             time.sleep(5)
-
 
 if __name__ == "__main__":
     init_db()
-
-    threading.Thread(
-        target=run_flask,
-        daemon=True
-    ).start()
-
-    print("ODAI AI GAME STUDIO is starting")
-
-    run_telegram()
+    threading.Thread(target=run_flask, daemon=True).start()
+    log.info("ODAI AI %s started. DB=%s", VERSION, DB_PATH)
+    run_bot()
