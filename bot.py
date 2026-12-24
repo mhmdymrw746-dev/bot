@@ -1,1343 +1,1640 @@
+# ==========================================
+# ODAI AI V2 - COMPLETE WEB APP
+# Main file: bot.py
+# ==========================================
 
-# -*- coding: utf-8 -*-
 import os
-import time
-import uuid
+import re
+import hmac
+import secrets
 import sqlite3
-import asyncio
-import logging
-import tempfile
-import threading
 from datetime import datetime
+from functools import wraps
 
 import requests
-import telebot
-from telebot import types
-from flask import Flask, jsonify
-
-# ==================================================
-# ODAI AI V2 - V6 ULTIMATE
-# ==================================================
-
-TOKEN = os.getenv("TOKEN", "").strip()
-GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
-GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b").strip()
-OWNER_ID = int(os.getenv("OWNER_ID", "0"))
-PORT = int(os.getenv("PORT", "10000"))
-DB_REQUESTED = os.getenv("DB_PATH", "/var/data/odai_ai.db")
-UPDATE_IMAGE_URL = os.getenv("UPDATE_IMAGE_URL", "").strip()
-
-BOT_NAME = "ODAI AI V2"
-VERSION = "6.0.0"
-
-if not TOKEN:
-    raise RuntimeError("TOKEN is missing")
-if not GROQ_API_KEY:
-    raise RuntimeError("GROQ_API_KEY is missing")
-if not OWNER_ID:
-    raise RuntimeError("OWNER_ID is missing")
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(message)s"
+from flask import (
+    Flask, request, redirect, url_for, session,
+    jsonify, flash, render_template
 )
-log = logging.getLogger("odai")
+from werkzeug.security import generate_password_hash, check_password_hash
+from jinja2 import DictLoader
 
-bot = telebot.TeleBot(TOKEN, threaded=True)
+# ---------------- CONFIGURATION ----------------
+
 app = Flask(__name__)
 
-DB_PATH = None
-DB_LOCK = threading.RLock()
-BROADCAST_WAITING = set()
+app.secret_key = os.getenv("SECRET_KEY", "CHANGE_THIS_SECRET_KEY")
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = os.getenv("COOKIE_SECURE", "0") == "1"
 
-# ==================================================
-# ASSISTANT MODES
-# ==================================================
+DB_PATH = os.getenv("DB_PATH", "odai_ai.db")
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+OWNER_EMAIL = os.getenv("OWNER_EMAIL", "").strip().lower()
 
-MODES = {
-    "general": (
-        "🧠 المساعد الذكي",
-        "ساعد المستخدم في أي موضوع بإجابة دقيقة ومفيدة."
-    ),
-    "study": (
-        "📚 وضع الدراسة",
-        "ساعد في الدراسة والواجبات واشرح ببساطة وبأمثلة مناسبة."
-    ),
-    "code": (
-        "💻 وضع البرمجة",
-        "ساعد في كتابة الأكواد وتصحيحها وشرح الأخطاء."
-    ),
-    "writer": (
-        "✍️ وضع الكتابة",
-        "اكتب وحرر الرسائل والمقالات والتلخيصات."
-    ),
-    "translate": (
-        "🌍 وضع الترجمة",
-        "ترجم بدقة مع الحفاظ على المعنى والنبرة."
-    ),
-    "creative": (
-        "🎨 الوضع الإبداعي",
-        "اقترح أفكارًا متنوعة وساعد في الكتابة الإبداعية."
-    )
-}
+# ---------------- DATABASE ----------------
 
-# الإصدارات المنشورة والمخطط لها
-RELEASES = [
-    {
-        "version": "6.0.0",
-        "title": "الإصدار الأساسي",
-        "status": "الحالي",
-        "features": [
-            "أوضاع المساعد الستة",
-            "ذاكرة المحادثات",
-            "الفويس وتحويله لنص",
-            "الرد الصوتي الاختياري",
-            "لوحة المالك",
-            "مركز التحديثات"
-        ]
-    },
-    {
-        "version": "6.1.0",
-        "title": "تطوير الصوت",
-        "status": "مخطط",
-        "features": [
-            "تحسين معالجة التسجيلات",
-            "تطوير خيارات الصوت",
-            "تحسين تجربة الرد الصوتي"
-        ]
-    },
-    {
-        "version": "6.2.0",
-        "title": "مختبر البرمجة",
-        "status": "مخطط",
-        "features": [
-            "أدوات برمجية إضافية",
-            "تحسين تحليل الأخطاء",
-            "تنسيق الأكواد"
-        ]
-    },
-    {
-        "version": "6.3.0",
-        "title": "مركز الملفات",
-        "status": "مخطط",
-        "features": [
-            "دعم صيغ ملفات جديدة",
-            "تلخيص المستندات",
-            "استخراج المعلومات"
-        ]
-    },
-    {
-        "version": "6.4.0",
-        "title": "الذكاء البصري",
-        "status": "مخطط",
-        "features": [
-            "دعم نموذج تحليل الصور",
-            "وصف الصور",
-            "استخراج النصوص"
-        ]
-    },
-    {
-        "version": "6.5.0",
-        "title": "الذاكرة الذكية",
-        "status": "مخطط",
-        "features": [
-            "تحسين السياق",
-            "تخصيص المساعد",
-            "تطوير سجل المحادثات"
-        ]
-    },
-    {
-        "version": "6.6.0",
-        "title": "لوحة الإدارة",
-        "status": "مخطط",
-        "features": [
-            "إحصائيات موسعة",
-            "أدوات إدارة جديدة",
-            "سجل العمليات"
-        ]
-    },
-    {
-        "version": "6.7.0",
-        "title": "التجربة الشاملة",
-        "status": "مخطط",
-        "features": [
-            "تصميم جديد",
-            "تحسين الأداء",
-            "تحسين الحماية والاختبارات"
-        ]
-    }
-]
-
-# ==================================================
-# DATABASE
-# ==================================================
-
-def test_database(path):
-    folder = os.path.dirname(path)
-    if folder:
-        os.makedirs(folder, exist_ok=True)
-
-    con = sqlite3.connect(path, timeout=30)
-    con.execute("CREATE TABLE IF NOT EXISTS startup_test(id INTEGER)")
-    con.close()
-
-
-def select_database():
-    for path in (DB_REQUESTED, "/tmp/odai_ai.db"):
-        try:
-            test_database(path)
-            log.info("Database selected: %s", path)
-            return path
-        except Exception as exc:
-            log.error("Database path failed: %s | %s", path, exc)
-
-    raise RuntimeError("Cannot create database")
-
-
-def db():
-    con = sqlite3.connect(
-        DB_PATH,
-        timeout=30,
-        check_same_thread=False
-    )
-    con.row_factory = sqlite3.Row
-    return con
+def get_db():
+    connection = sqlite3.connect(DB_PATH)
+    connection.row_factory = sqlite3.Row
+    return connection
 
 
 def init_database():
-    global DB_PATH
-    DB_PATH = select_database()
-
-    with DB_LOCK:
-        con = db()
-
-        con.executescript("""
-        CREATE TABLE IF NOT EXISTS users (
-            user_id INTEGER PRIMARY KEY,
-            username TEXT DEFAULT '',
-            first_name TEXT DEFAULT '',
-            mode TEXT DEFAULT 'general',
-            voice INTEGER DEFAULT 0,
-            blocked INTEGER DEFAULT 0,
-            joined_at TEXT
-        );
-
-        CREATE TABLE IF NOT EXISTS messages (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            role TEXT NOT NULL,
-            content TEXT NOT NULL,
-            created_at TEXT NOT NULL
-        );
-
-        CREATE INDEX IF NOT EXISTS idx_messages_user
-        ON messages(user_id, id);
-
-        CREATE TABLE IF NOT EXISTS favorites (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            content TEXT NOT NULL,
-            created_at TEXT NOT NULL
-        );
+    with get_db() as con:
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL,
+                email TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
         """)
 
-        con.commit()
-        con.close()
-
-
-def register_user(user):
-    with DB_LOCK:
-        con = db()
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS conversations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(user_id) REFERENCES users(id)
+            )
+        """)
 
         con.execute("""
-            INSERT INTO users(
-                user_id, username, first_name, joined_at
+            CREATE TABLE IF NOT EXISTS messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                conversation_id INTEGER NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(conversation_id)
+                    REFERENCES conversations(id)
             )
-            VALUES(?, ?, ?, ?)
-            ON CONFLICT(user_id) DO UPDATE SET
-                username=excluded.username,
-                first_name=excluded.first_name
-        """, (
-            user.id,
-            user.username or "",
-            user.first_name or "",
-            datetime.now().isoformat()
-        ))
-
-        con.commit()
-        con.close()
+        """)
 
 
-def get_user(user_id):
-    with DB_LOCK:
-        con = db()
-        row = con.execute(
-            "SELECT * FROM users WHERE user_id=?",
+init_database()
+
+
+# ---------------- SECURITY ----------------
+
+def get_user():
+    user_id = session.get("user_id")
+
+    if not user_id:
+        return None
+
+    with get_db() as con:
+        return con.execute(
+            "SELECT id, username, email FROM users WHERE id=?",
             (user_id,)
         ).fetchone()
-        con.close()
-        return row
 
 
-def is_blocked(user_id):
-    row = get_user(user_id)
-    return bool(row["blocked"]) if row else False
+def login_required(function):
+    @wraps(function)
+    def wrapper(*args, **kwargs):
+        if not get_user():
+            return redirect(url_for("login"))
+
+        return function(*args, **kwargs)
+
+    return wrapper
 
 
-def set_user_value(user_id, field, value):
-    if field not in ("mode", "voice", "blocked"):
-        return
+def owner_required(function):
+    @wraps(function)
+    def wrapper(*args, **kwargs):
+        user = get_user()
 
-    with DB_LOCK:
-        con = db()
-        con.execute(
-            f"UPDATE users SET {field}=? WHERE user_id=?",
-            (value, user_id)
-        )
-        con.commit()
-        con.close()
+        if not user:
+            return redirect(url_for("login"))
 
+        if not OWNER_EMAIL or user["email"].lower() != OWNER_EMAIL:
+            return "غير مصرح لك بالدخول", 403
 
-def save_message(user_id, role, content):
-    with DB_LOCK:
-        con = db()
+        return function(*args, **kwargs)
 
-        con.execute("""
-            INSERT INTO messages(
-                user_id, role, content, created_at
-            )
-            VALUES(?, ?, ?, ?)
-        """, (
-            user_id,
-            role,
-            content,
-            datetime.now().isoformat()
-        ))
-
-        con.execute("""
-            DELETE FROM messages
-            WHERE user_id=?
-            AND id NOT IN (
-                SELECT id FROM messages
-                WHERE user_id=?
-                ORDER BY id DESC LIMIT 30
-            )
-        """, (user_id, user_id))
-
-        con.commit()
-        con.close()
+    return wrapper
 
 
-def get_history(user_id):
-    with DB_LOCK:
-        con = db()
+def csrf_token():
+    if "csrf_token" not in session:
+        session["csrf_token"] = secrets.token_urlsafe(32)
 
-        rows = con.execute("""
-            SELECT role, content FROM messages
-            WHERE user_id=?
-            ORDER BY id DESC LIMIT 16
-        """, (user_id,)).fetchall()
-
-        con.close()
-
-    return [
-        {"role": row["role"], "content": row["content"]}
-        for row in reversed(rows)
-    ]
+    return session["csrf_token"]
 
 
-def clear_history(user_id):
-    with DB_LOCK:
-        con = db()
-        con.execute(
-            "DELETE FROM messages WHERE user_id=?",
-            (user_id,)
-        )
-        con.commit()
-        con.close()
-
-
-def save_favorite(user_id, content):
-    with DB_LOCK:
-        con = db()
-        con.execute("""
-            INSERT INTO favorites(user_id, content, created_at)
-            VALUES(?, ?, ?)
-        """, (
-            user_id,
-            content[:3500],
-            datetime.now().isoformat()
-        ))
-        con.commit()
-        con.close()
-
-
-def get_favorites(user_id):
-    with DB_LOCK:
-        con = db()
-        rows = con.execute("""
-            SELECT content FROM favorites
-            WHERE user_id=?
-            ORDER BY id DESC LIMIT 10
-        """, (user_id,)).fetchall()
-        con.close()
-
-    return [row["content"] for row in rows]
-
-
-def get_stats():
-    with DB_LOCK:
-        con = db()
-
-        users = con.execute(
-            "SELECT COUNT(*) n FROM users"
-        ).fetchone()["n"]
-
-        banned = con.execute(
-            "SELECT COUNT(*) n FROM users WHERE blocked=1"
-        ).fetchone()["n"]
-
-        messages = con.execute(
-            "SELECT COUNT(*) n FROM messages"
-        ).fetchone()["n"]
-
-        con.close()
-
-    return users, banned, messages
-
-
-def get_all_users():
-    with DB_LOCK:
-        con = db()
-        rows = con.execute(
-            "SELECT user_id FROM users WHERE blocked=0"
-        ).fetchall()
-        con.close()
-
-    return [row["user_id"] for row in rows]
-
-
-def set_block(user_id, value):
-    with DB_LOCK:
-        con = db()
-        con.execute("""
-            INSERT INTO users(user_id, blocked, joined_at)
-            VALUES(?, ?, ?)
-            ON CONFLICT(user_id)
-            DO UPDATE SET blocked=excluded.blocked
-        """, (
-            user_id,
-            int(value),
-            datetime.now().isoformat()
-        ))
-        con.commit()
-        con.close()
-
-
-# ==================================================
-# KEYBOARDS
-# ==================================================
-
-def home_keyboard(uid):
-    kb = types.ReplyKeyboardMarkup(
-        resize_keyboard=True,
-        row_width=2
+def check_csrf():
+    supplied = (
+        request.headers.get("X-CSRF-Token")
+        or request.form.get("csrf_token")
     )
 
-    kb.row("🧠 محادثة جديدة", "🎛️ أوضاع المساعد")
-    kb.row("🎙️ مركز الصوت", "📚 سجل المحادثات")
-    kb.row("⭐ المحفوظات", "🚀 تحديث البوت")
-    kb.row("ℹ️ عن ODAI AI")
+    saved = session.get("csrf_token")
 
-    if uid == OWNER_ID:
-        kb.row("👑 لوحة المالك")
-
-    return kb
-
-
-def mode_keyboard():
-    kb = types.InlineKeyboardMarkup(row_width=2)
-
-    for key, value in MODES.items():
-        kb.add(types.InlineKeyboardButton(
-            value[0],
-            callback_data=f"mode:{key}"
-        ))
-
-    return kb
-
-
-def voice_keyboard(uid):
-    row = get_user(uid)
-    enabled = bool(row["voice"]) if row else False
-
-    kb = types.InlineKeyboardMarkup()
-
-    kb.add(types.InlineKeyboardButton(
-        "🔕 إيقاف الرد الصوتي" if enabled
-        else "🔊 تشغيل الرد الصوتي",
-        callback_data="voice:off" if enabled else "voice:on"
-    ))
-
-    return kb
-
-
-def owner_keyboard():
-    kb = types.InlineKeyboardMarkup(row_width=2)
-
-    kb.add(
-        types.InlineKeyboardButton(
-            "📊 الإحصائيات",
-            callback_data="owner:stats"
-        ),
-        types.InlineKeyboardButton(
-            "👥 المستخدمون",
-            callback_data="owner:users"
-        )
+    return bool(
+        saved and supplied
+        and hmac.compare_digest(saved, supplied)
     )
 
-    kb.add(
-        types.InlineKeyboardButton(
-            "📢 إعلان جماعي",
-            callback_data="owner:broadcast"
-        ),
-        types.InlineKeyboardButton(
-            "🛠 حالة النظام",
-            callback_data="owner:health"
-        )
-    )
 
-    kb.add(types.InlineKeyboardButton(
-        "📦 سجل الإصدارات",
-        callback_data="releases"
-    ))
-
-    return kb
+@app.before_request
+def prepare_session():
+    csrf_token()
 
 
-# ==================================================
-# AI ENGINE
-# ==================================================
+@app.context_processor
+def global_template_values():
+    return {
+        "signed_user": get_user(),
+        "csrf": csrf_token()
+    }
 
-def ask_ai(user_id, prompt):
-    user = get_user(user_id)
-    mode = user["mode"] if user else "general"
 
-    mode_name, mode_prompt = MODES.get(
-        mode, MODES["general"]
-    )
+# ---------------- DESIGN ----------------
 
-    system_prompt = f"""
-أنت ODAI AI V2، مساعد ذكاء اصطناعي متطور.
+CSS = r"""
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap');
 
-أسلوبك:
-- تحدث بالمصرية الطبيعية والمحترمة.
-- كن واضحًا ومباشرًا.
-- استخدم لغة المستخدم إذا طلب لغة أخرى.
-- ساعد في الدراسة والبرمجة والكتابة والترجمة.
-- لا تدّع أنك نفذت شيئًا خارج المحادثة.
-- لا تخترع نتائج اختبار الأكواد.
+:root {
+    --bg:#0d0e14;
+    --panel:#171923;
+    --panel2:#202331;
+    --text:#f4f4fa;
+    --muted:#9a9daf;
+    --line:#303342;
+    --purple:#8970f3;
+    --cyan:#65d5cf;
+}
 
-الوضع الحالي: {mode_name}
-تعليمات الوضع: {mode_prompt}
+* {
+    box-sizing:border-box;
+}
+
+body {
+    margin:0;
+    background:var(--bg);
+    color:var(--text);
+    font-family:'Cairo',sans-serif;
+    min-height:100vh;
+}
+
+a {
+    color:inherit;
+    text-decoration:none;
+}
+
+button,input,textarea {
+    font:inherit;
+}
+
+.topbar {
+    height:70px;
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    padding:0 5%;
+    border-bottom:1px solid #ffffff12;
+}
+
+.brand {
+    display:flex;
+    align-items:center;
+    gap:10px;
+    font-size:19px;
+    font-weight:900;
+}
+
+.logo {
+    width:38px;
+    height:38px;
+    border-radius:12px;
+    background:linear-gradient(140deg,#a18aff,#5d51c9);
+    display:grid;
+    place-items:center;
+    font-weight:900;
+}
+
+.brand span:last-child {
+    color:#a18aff;
+}
+
+.top-actions {
+    display:flex;
+    align-items:center;
+    gap:15px;
+    font-size:13px;
+}
+
+.top-actions form {
+    margin:0;
+}
+
+button {
+    cursor:pointer;
+}
+
+.primary {
+    border:0;
+    background:linear-gradient(110deg,#9275fa,#6658ce);
+    color:white;
+    padding:12px 20px;
+    border-radius:11px;
+    font-weight:800;
+}
+
+.secondary {
+    border:1px solid var(--line);
+    background:transparent;
+    color:white;
+    padding:11px 18px;
+    border-radius:11px;
+}
+
+.hero {
+    max-width:1100px;
+    margin:85px auto;
+    padding:0 25px;
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:55px;
+    align-items:center;
+}
+
+.eyebrow {
+    color:#ad9aff;
+    font-size:13px;
+    font-weight:800;
+}
+
+.hero h1 {
+    font-size:65px;
+    line-height:1.25;
+    margin:18px 0;
+}
+
+.gradient {
+    background:linear-gradient(90deg,#a58cff,#65d7d0);
+    -webkit-background-clip:text;
+    color:transparent;
+}
+
+.hero p {
+    color:var(--muted);
+    line-height:2;
+}
+
+.hero-buttons {
+    display:flex;
+    gap:12px;
+    margin-top:25px;
+}
+
+.preview {
+    background:#191b27;
+    border:1px solid #ffffff18;
+    padding:22px;
+    border-radius:22px;
+    box-shadow:0 25px 80px #0008;
+}
+
+.preview-title {
+    border-bottom:1px solid var(--line);
+    padding-bottom:15px;
+    color:#c8c8d6;
+}
+
+.preview-message {
+    background:#252837;
+    padding:15px;
+    border-radius:13px;
+    margin:18px 0;
+    line-height:1.9;
+    font-size:13px;
+}
+
+.features {
+    max-width:1050px;
+    margin:0 auto 60px;
+    padding:0 20px;
+    display:grid;
+    grid-template-columns:repeat(3,1fr);
+    gap:15px;
+}
+
+.feature {
+    background:var(--panel);
+    border:1px solid #ffffff12;
+    padding:20px;
+    border-radius:15px;
+}
+
+.feature p {
+    color:var(--muted);
+    font-size:12px;
+}
+
+.auth-wrap {
+    min-height:calc(100vh - 70px);
+    display:grid;
+    place-items:center;
+    padding:25px;
+}
+
+.auth-card {
+    width:min(100%,430px);
+    background:var(--panel);
+    border:1px solid #ffffff15;
+    border-radius:22px;
+    padding:32px;
+}
+
+.auth-card h1 {
+    margin-bottom:5px;
+}
+
+.auth-card p {
+    color:var(--muted);
+    font-size:13px;
+}
+
+.auth-form {
+    display:grid;
+    gap:11px;
+    margin-top:25px;
+}
+
+.auth-form label {
+    font-size:12px;
+    color:#ccc;
+}
+
+.auth-form input {
+    width:100%;
+    background:#10121b;
+    color:white;
+    border:1px solid var(--line);
+    border-radius:10px;
+    padding:13px;
+    outline:none;
+}
+
+.auth-form input:focus {
+    border-color:var(--purple);
+}
+
+.auth-form button {
+    margin-top:12px;
+}
+
+.flash {
+    max-width:450px;
+    margin:15px auto;
+    background:#40272d;
+    color:#ffb8c2;
+    border-radius:10px;
+    padding:12px;
+    text-align:center;
+    font-size:13px;
+}
+
+.app-shell {
+    height:calc(100vh - 70px);
+    display:flex;
+}
+
+.sidebar {
+    width:270px;
+    flex:none;
+    background:#11131b;
+    border-left:1px solid var(--line);
+    padding:17px;
+    display:flex;
+    flex-direction:column;
+}
+
+.new-chat {
+    background:#262139;
+    border:1px solid #554b82;
+    color:white;
+    padding:12px;
+    border-radius:10px;
+    text-align:right;
+    margin:20px 0;
+}
+
+.side-label {
+    color:#777c90;
+    font-size:12px;
+    margin-bottom:10px;
+}
+
+.conversation-list {
+    overflow:auto;
+}
+
+.conversation-item {
+    width:100%;
+    text-align:right;
+    padding:10px;
+    border:0;
+    background:transparent;
+    color:#bfc0ce;
+    border-radius:9px;
+    margin-bottom:4px;
+    font-size:12px;
+    overflow:hidden;
+    white-space:nowrap;
+    text-overflow:ellipsis;
+}
+
+.conversation-item:hover,
+.conversation-item.active {
+    background:#252837;
+    color:white;
+}
+
+.profile {
+    margin-top:auto;
+    padding-top:15px;
+    border-top:1px solid var(--line);
+    font-size:12px;
+    overflow-wrap:anywhere;
+}
+
+.profile small {
+    display:block;
+    color:var(--muted);
+}
+
+.chat-main {
+    flex:1;
+    min-width:0;
+    display:flex;
+    flex-direction:column;
+}
+
+.chat-content {
+    flex:1;
+    overflow:auto;
+    padding:35px 20px;
+}
+
+.welcome {
+    max-width:700px;
+    margin:9vh auto 20px;
+    text-align:center;
+}
+
+.welcome-logo {
+    width:60px;
+    height:60px;
+    margin:auto;
+    border-radius:18px;
+    display:grid;
+    place-items:center;
+    font-size:28px;
+    font-weight:900;
+    background:linear-gradient(140deg,#a18aff,#5d51c9);
+}
+
+.welcome h1 {
+    font-size:36px;
+}
+
+.welcome p {
+    color:var(--muted);
+}
+
+.suggestions {
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:10px;
+    margin-top:30px;
+}
+
+.suggestions button {
+    background:var(--panel);
+    border:1px solid var(--line);
+    color:#ddd;
+    padding:14px;
+    border-radius:11px;
+    text-align:right;
+}
+
+.messages {
+    max-width:800px;
+    margin:auto;
+    display:grid;
+    gap:22px;
+}
+
+.message {
+    display:flex;
+    gap:12px;
+    line-height:1.9;
+    white-space:pre-wrap;
+    overflow-wrap:anywhere;
+    font-size:14px;
+}
+
+.message.user {
+    flex-direction:row-reverse;
+}
+
+.avatar {
+    width:30px;
+    height:30px;
+    flex:none;
+    border-radius:9px;
+    background:#7864db;
+    display:grid;
+    place-items:center;
+    font-weight:900;
+}
+
+.message.user .avatar {
+    background:#28766e;
+}
+
+.message-content {
+    max-width:calc(100% - 45px);
+    padding:5px 0;
+}
+
+.message.user .message-content {
+    background:#202331;
+    padding:10px 14px;
+    border-radius:12px;
+}
+
+.composer-wrap {
+    padding:12px 20px 18px;
+}
+
+.composer {
+    max-width:800px;
+    margin:auto;
+    display:flex;
+    align-items:flex-end;
+    gap:10px;
+    background:#191b25;
+    border:1px solid #363949;
+    border-radius:15px;
+    padding:10px;
+}
+
+.composer textarea {
+    flex:1;
+    resize:none;
+    max-height:170px;
+    background:transparent;
+    color:white;
+    border:0;
+    outline:0;
+    padding:8px;
+}
+
+.composer button {
+    width:38px;
+    height:38px;
+    border:0;
+    border-radius:10px;
+    background:var(--purple);
+    color:white;
+    font-size:22px;
+}
+
+.disclaimer {
+    text-align:center;
+    color:#74798b;
+    font-size:10px;
+    margin-top:9px;
+}
+
+.owner-page {
+    max-width:1000px;
+    margin:45px auto;
+    padding:0 20px;
+}
+
+.stats {
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:15px;
+    margin:25px 0;
+}
+
+.stat {
+    background:var(--panel);
+    border:1px solid var(--line);
+    padding:20px;
+    border-radius:14px;
+}
+
+.stat strong {
+    display:block;
+    font-size:30px;
+}
+
+table {
+    width:100%;
+    border-collapse:collapse;
+    background:var(--panel);
+    font-size:12px;
+}
+
+th,td {
+    padding:12px;
+    text-align:right;
+    border-bottom:1px solid var(--line);
+}
+
+th {
+    color:#b5a4ff;
+}
+
+@media(max-width:800px) {
+    .hero {
+        grid-template-columns:1fr;
+        text-align:center;
+        margin:45px auto;
+    }
+
+    .hero h1 {
+        font-size:45px;
+    }
+
+    .hero-buttons {
+        justify-content:center;
+        flex-wrap:wrap;
+    }
+
+    .features {
+        grid-template-columns:1fr;
+    }
+
+    .sidebar {
+        position:fixed;
+        z-index:10;
+        right:0;
+        top:0;
+        bottom:0;
+        height:100vh;
+        transform:translateX(110%);
+        transition:.2s;
+        box-shadow:-15px 0 40px #0008;
+    }
+
+    .sidebar.open {
+        transform:translateX(0);
+    }
+
+    .mobile-head {
+        display:flex !important;
+    }
+
+    .suggestions {
+        grid-template-columns:1fr;
+    }
+
+    .welcome h1 {
+        font-size:27px;
+    }
+
+    .topbar {
+        padding:0 15px;
+    }
+
+    .user-chip {
+        display:none;
+    }
+}
+
+.mobile-head {
+    display:none;
+    padding:12px 15px;
+    border-bottom:1px solid var(--line);
+    align-items:center;
+    gap:12px;
+}
+
+.mobile-head button {
+    background:none;
+    color:white;
+    border:0;
+    font-size:21px;
+}
 """
 
-    messages = [
-        {"role": "system", "content": system_prompt}
-    ]
+# ---------------- HTML TEMPLATES ----------------
 
-    messages.extend(get_history(user_id))
-    messages.append({"role": "user", "content": prompt})
+BASE_HTML = r"""
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0d0e14">
+<title>{{ title }} - ODAI AI V2</title>
+<style>{{ css|safe }}</style>
+</head>
+<body>
 
-    response = requests.post(
-        "https://api.groq.com/openai/v1/chat/completions",
-        headers={
-            "Authorization": f"Bearer {GROQ_API_KEY}",
-            "Content-Type": "application/json"
-        },
-        json={
-            "model": GROQ_MODEL,
-            "messages": messages,
-            "temperature": 0.7,
-            "max_tokens": 2000
-        },
-        timeout=90
+<header class="topbar">
+    <a class="brand" href="/">
+        <span class="logo">O</span>
+        <span>ODAI <span>AI</span> V2</span>
+    </a>
+
+    <div class="top-actions">
+    {% if signed_user %}
+        <span class="user-chip">{{ signed_user.username }}</span>
+        {% if owner %}
+            <a href="/owner">لوحة المالك</a>
+        {% endif %}
+        <form method="post" action="/logout">
+            <input type="hidden" name="csrf_token" value="{{ csrf }}">
+            <button class="secondary">خروج</button>
+        </form>
+    {% else %}
+        <a href="/login">تسجيل الدخول</a>
+        <a href="/register" class="primary">إنشاء حساب</a>
+    {% endif %}
+    </div>
+</header>
+
+{% with notices = get_flashed_messages() %}
+    {% for notice in notices %}
+        <div class="flash">{{ notice }}</div>
+    {% endfor %}
+{% endwith %}
+
+{{ body|safe }}
+
+</body>
+</html>
+"""
+
+INDEX_HTML = r"""
+<main class="hero">
+    <section>
+        <div class="eyebrow">✦ مساعدك الذكي الجديد</div>
+        <h1>فكرتك تبدأ<br><span class="gradient">من هنا.</span></h1>
+        <p>
+            اسأل، اتعلم، اكتب، وبرمج.
+            مساحة واحدة لمحادثاتك مع الذكاء الاصطناعي.
+        </p>
+
+        <div class="hero-buttons">
+            <a class="primary" href="/register">ابدأ مجانًا ←</a>
+            <a class="secondary" href="/login">عندي حساب</a>
+        </div>
+    </section>
+
+    <section class="preview">
+        <div class="preview-title">ODAI AI — مساعدك الذكي</div>
+        <div class="preview-message">
+            أهلًا بيك! أنا ODAI AI.
+            أقدر أساعدك في الكتابة والبرمجة والتعلم.
+        </div>
+        <div class="preview-message">
+            احكيلي فكرتك، ونقسمها لخطوات واضحة ونبدأ.
+        </div>
+        <div class="preview-message">اكتب رسالتك هنا... ↑</div>
+    </section>
+</main>
+
+<section class="features">
+    <article class="feature">
+        <h3>✦ ذكاء اصطناعي</h3>
+        <p>اسأل وتناقش بلغتك المفضلة.</p>
+    </article>
+    <article class="feature">
+        <h3>▤ محادثات محفوظة</h3>
+        <p>ارجع لمحادثاتك في أي وقت.</p>
+    </article>
+    <article class="feature">
+        <h3>⌘ مساعد برمجة</h3>
+        <p>مساعدة في الأكواد والأفكار والتعلم.</p>
+    </article>
+</section>
+"""
+
+LOGIN_HTML = r"""
+<main class="auth-wrap">
+<section class="auth-card">
+    <div class="logo">O</div>
+    <div class="eyebrow">أهلًا بعودتك</div>
+    <h1>تسجيل الدخول</h1>
+    <p>ادخل لحسابك عشان تكمل محادثاتك.</p>
+
+    <form method="post" class="auth-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+
+        <label>البريد الإلكتروني</label>
+        <input name="email" type="email" required autocomplete="email"
+               placeholder="name@example.com">
+
+        <label>كلمة المرور</label>
+        <input name="password" type="password" required
+               autocomplete="current-password" placeholder="كلمة المرور">
+
+        <button class="primary">دخول إلى حسابي</button>
+    </form>
+
+    <p>ليس لديك حساب؟ <a href="/register">إنشاء حساب جديد</a></p>
+</section>
+</main>
+"""
+
+REGISTER_HTML = r"""
+<main class="auth-wrap">
+<section class="auth-card">
+    <div class="logo">O</div>
+    <div class="eyebrow">ابدأ رحلتك</div>
+    <h1>إنشاء حساب</h1>
+    <p>حسابك هيحفظ محادثاتك بشكل خاص.</p>
+
+    <form method="post" class="auth-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+
+        <label>اسم المستخدم</label>
+        <input name="username" required minlength="2" maxlength="32"
+               autocomplete="username" placeholder="اسمك">
+
+        <label>البريد الإلكتروني</label>
+        <input name="email" type="email" required autocomplete="email"
+               placeholder="name@example.com">
+
+        <label>كلمة المرور</label>
+        <input name="password" type="password" required minlength="8"
+               autocomplete="new-password" placeholder="8 أحرف على الأقل">
+
+        <button class="primary">إنشاء الحساب</button>
+    </form>
+
+    <p>عندك حساب بالفعل؟ <a href="/login">سجّل الدخول</a></p>
+</section>
+</main>
+"""
+
+CHAT_HTML = r"""
+<div class="app-shell">
+
+<aside class="sidebar" id="sidebar">
+    <a class="brand" href="/">
+        <span class="logo">O</span>
+        <span>ODAI AI V2</span>
+    </a>
+
+    <button class="new-chat" id="newChat">＋ محادثة جديدة</button>
+
+    <div class="side-label">محادثاتك السابقة</div>
+
+    <div class="conversation-list" id="conversationList">
+        {% for c in conversations %}
+        <button class="conversation-item" data-id="{{ c.id }}">
+            ◌ {{ c.title }}
+        </button>
+        {% endfor %}
+    </div>
+
+    <div class="profile">
+        <b>{{ user.username }}</b>
+        <small>{{ user.email }}</small>
+    </div>
+</aside>
+
+<main class="chat-main">
+
+    <div class="mobile-head">
+        <button id="menuToggle">☰</button>
+        <b>ODAI AI V2</b>
+    </div>
+
+    <div class="chat-content" id="chatContent">
+
+        <div class="welcome" id="welcome">
+            <div class="welcome-logo">O</div>
+            <div class="eyebrow">جاهز نبدأ؟</div>
+            <h1>إيه اللي في بالك <span class="gradient">النهارده؟</span></h1>
+            <p>اختار اقتراح أو اكتب سؤالك بنفسك.</p>
+
+            <div class="suggestions">
+                <button data-prompt="ساعدني أتعلم مهارة جديدة خطوة بخطوة">
+                    ✦ تعلّم حاجة جديدة
+                </button>
+                <button data-prompt="ساعدني أكتب رسالة احترافية">
+                    ✎ اكتبلي حاجة
+                </button>
+                <button data-prompt="اشرحلي فكرة برمجية بطريقة بسيطة">
+                    ⌘ افهم البرمجة
+                </button>
+                <button data-prompt="اقترح عليّ أفكار لمشروع مميز">
+                    ◇ اقترح أفكار
+                </button>
+            </div>
+        </div>
+
+        <div class="messages" id="messages"></div>
+    </div>
+
+    <div class="composer-wrap">
+        <form class="composer" id="chatForm">
+            <textarea id="messageInput" rows="1"
+                      placeholder="اكتب رسالتك إلى ODAI AI..."
+                      maxlength="12000"></textarea>
+            <button id="sendButton" type="submit">↑</button>
+        </form>
+
+        <div class="disclaimer">
+            قد يخطئ الذكاء الاصطناعي؛ راجع المعلومات المهمة بنفسك.
+        </div>
+    </div>
+
+</main>
+</div>
+
+<script>
+window.ODAI_CSRF = {{ csrf|tojson }};
+</script>
+
+<script>
+const form = document.getElementById("chatForm");
+
+if (form) {
+    const input = document.getElementById("messageInput");
+    const messages = document.getElementById("messages");
+    const welcome = document.getElementById("welcome");
+    const sendButton = document.getElementById("sendButton");
+    const list = document.getElementById("conversationList");
+
+    let conversationId = null;
+
+    function addMessage(role, text) {
+        welcome.style.display = "none";
+
+        const row = document.createElement("div");
+        row.className = "message " + role;
+
+        const avatar = document.createElement("div");
+        avatar.className = "avatar";
+        avatar.textContent = role === "user" ? "أنت" : "O";
+
+        const content = document.createElement("div");
+        content.className = "message-content";
+        content.textContent = text;
+
+        row.appendChild(avatar);
+        row.appendChild(content);
+        messages.appendChild(row);
+
+        const area = document.getElementById("chatContent");
+        area.scrollTop = area.scrollHeight;
+
+        return content;
+    }
+
+    async function sendMessage(text) {
+        text = (text || "").trim();
+
+        if (!text || sendButton.disabled) return;
+
+        addMessage("user", text);
+
+        input.value = "";
+        input.style.height = "auto";
+        sendButton.disabled = true;
+
+        const waiting = addMessage("assistant", "جاري التفكير...");
+
+        try {
+            const response = await fetch("/api/chat", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": window.ODAI_CSRF
+                },
+                body: JSON.stringify({
+                    message: text,
+                    conversation_id: conversationId
+                })
+            });
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(data.error || "حصل خطأ.");
+            }
+
+            waiting.textContent = data.answer;
+            conversationId = data.conversation_id;
+
+            if (!list.querySelector('[data-id="' + conversationId + '"]')) {
+                const item = document.createElement("button");
+                item.className = "conversation-item active";
+                item.dataset.id = conversationId;
+                item.textContent = "◌ " + text.slice(0, 42);
+                list.prepend(item);
+            }
+
+        } catch (error) {
+            waiting.textContent = error.message;
+        } finally {
+            sendButton.disabled = false;
+            input.focus();
+        }
+    }
+
+    form.addEventListener("submit", function(event) {
+        event.preventDefault();
+        sendMessage(input.value);
+    });
+
+    input.addEventListener("input", function() {
+        input.style.height = "auto";
+        input.style.height = Math.min(input.scrollHeight, 170) + "px";
+    });
+
+    document.querySelectorAll("[data-prompt]").forEach(button => {
+        button.addEventListener("click", () => {
+            sendMessage(button.dataset.prompt);
+        });
+    });
+
+    document.getElementById("newChat").addEventListener("click", () => {
+        conversationId = null;
+        messages.innerHTML = "";
+        welcome.style.display = "block";
+
+        document.querySelectorAll(".conversation-item")
+            .forEach(item => item.classList.remove("active"));
+
+        document.getElementById("sidebar").classList.remove("open");
+        input.focus();
+    });
+
+    list.addEventListener("click", async event => {
+        const item = event.target.closest("[data-id]");
+        if (!item) return;
+
+        try {
+            const response = await fetch(
+                "/api/conversations/" + item.dataset.id
+            );
+
+            const data = await response.json();
+
+            if (!response.ok) throw new Error(data.error);
+
+            conversationId = data.id;
+            messages.innerHTML = "";
+            welcome.style.display = "none";
+
+            data.messages.forEach(message => {
+                addMessage(
+                    message.role === "user" ? "user" : "assistant",
+                    message.content
+                );
+            });
+
+            document.querySelectorAll(".conversation-item")
+                .forEach(x => x.classList.toggle("active", x === item));
+
+            document.getElementById("sidebar").classList.remove("open");
+
+        } catch (error) {
+            alert(error.message || "تعذر فتح المحادثة.");
+        }
+    });
+
+    document.getElementById("menuToggle").addEventListener("click", () => {
+        document.getElementById("sidebar").classList.toggle("open");
+    });
+}
+</script>
+"""
+
+OWNER_HTML = r"""
+<main class="owner-page">
+    <div class="eyebrow">إدارة الموقع</div>
+    <h1>لوحة المالك</h1>
+    <p>إحصائيات ODAI AI V2.</p>
+
+    <div class="stats">
+        <div class="stat">
+            <small>عدد المستخدمين</small>
+            <strong>{{ user_count }}</strong>
+        </div>
+        <div class="stat">
+            <small>عدد المحادثات</small>
+            <strong>{{ chat_count }}</strong>
+        </div>
+    </div>
+
+    <h2>أحدث المستخدمين</h2>
+
+    <table>
+        <thead>
+            <tr>
+                <th>#</th>
+                <th>المستخدم</th>
+                <th>البريد الإلكتروني</th>
+                <th>تاريخ التسجيل</th>
+            </tr>
+        </thead>
+        <tbody>
+        {% for u in users %}
+            <tr>
+                <td>{{ u.id }}</td>
+                <td>{{ u.username }}</td>
+                <td>{{ u.email }}</td>
+                <td>{{ u.created_at[:10] }}</td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</main>
+"""
+
+# Jinja templates are kept inside this Python file.
+app.jinja_loader = DictLoader({
+    "base.html": BASE_HTML,
+    "index.html": INDEX_HTML,
+    "login.html": LOGIN_HTML,
+    "register.html": REGISTER_HTML,
+    "chat.html": CHAT_HTML,
+    "owner.html": OWNER_HTML
+})
+
+
+def render_page(template, title, **kwargs):
+    user = get_user()
+    is_owner = bool(
+        user and OWNER_EMAIL
+        and user["email"].lower() == OWNER_EMAIL
     )
 
-    if response.status_code != 200:
-        log.error(
-            "Groq error %s: %s",
-            response.status_code,
-            response.text[:800]
-        )
-        raise RuntimeError(
-            f"Groq HTTP {response.status_code}"
-        )
-
-    answer = response.json()["choices"][0]["message"]["content"]
-
-    if not answer:
-        raise RuntimeError("Empty AI response")
-
-    save_message(user_id, "user", prompt)
-    save_message(user_id, "assistant", answer)
-
-    return answer.strip()
-
-
-def send_long(chat_id, text, markup=None):
-    text = str(text or "مفيش رد متاح.")
-
-    chunks = [
-        text[i:i + 3900]
-        for i in range(0, len(text), 3900)
-    ]
-
-    for index, chunk in enumerate(chunks):
-        bot.send_message(
-            chat_id,
-            chunk,
-            reply_markup=(
-                markup if index == len(chunks) - 1 else None
-            )
-        )
-
-
-def answer_prompt(message, prompt):
-    uid = message.from_user.id
-    chat_id = message.chat.id
-
-    if is_blocked(uid):
-        bot.reply_to(message, "حسابك موقوف عن استخدام البوت.")
-        return
-
-    waiting = bot.reply_to(
-        message,
-        "⚡ ODAI AI بيجهز إجابتك..."
+    body = render_template(
+        template,
+        css=CSS,
+        csrf=csrf_token(),
+        signed_user=user,
+        owner=is_owner,
+        **kwargs
     )
 
-    try:
-        bot.send_chat_action(chat_id, "typing")
-
-        answer = ask_ai(uid, prompt)
-
-        try:
-            bot.delete_message(chat_id, waiting.message_id)
-        except Exception:
-            pass
-
-        user = get_user(uid)
-
-        if user and user["voice"]:
-            send_long(chat_id, answer)
-            send_tts(chat_id, answer)
-        else:
-            send_long(
-                chat_id,
-                answer,
-                home_keyboard(uid)
-            )
-
-    except Exception:
-        log.exception("AI processing error")
-
-        try:
-            bot.edit_message_text(
-                "⚠️ حصل خطأ مؤقت في خدمة الذكاء الاصطناعي. جرب تاني.",
-                chat_id,
-                waiting.message_id
-            )
-        except Exception:
-            pass
-
-
-# ==================================================
-# VOICE SYSTEM
-# ==================================================
-
-def transcribe_voice(path):
-    with open(path, "rb") as audio:
-        response = requests.post(
-            "https://api.groq.com/openai/v1/audio/transcriptions",
-            headers={
-                "Authorization": f"Bearer {GROQ_API_KEY}"
-            },
-            files={
-                "file": ("voice.ogg", audio, "audio/ogg")
-            },
-            data={
-                "model": "whisper-large-v3-turbo",
-                "language": "ar"
-            },
-            timeout=120
-        )
-
-    if response.status_code != 200:
-        raise RuntimeError("Voice transcription failed")
-
-    return response.json().get("text", "").strip()
-
-
-async def make_tts(text, path):
-    import edge_tts
-
-    communicate = edge_tts.Communicate(
-        text=text[:2800],
-        voice="ar-EG-SalmaNeural",
-        rate="+3%"
+    return render_template(
+        "base.html",
+        title=title,
+        css=CSS,
+        body=body,
+        signed_user=user,
+        owner=is_owner,
+        csrf=csrf_token()
     )
 
-    await communicate.save(path)
-
-
-def send_tts(chat_id, text):
-    path = os.path.join(
-        tempfile.gettempdir(),
-        f"odai_{uuid.uuid4().hex}.mp3"
-    )
-
-    try:
-        asyncio.run(make_tts(text, path))
-
-        with open(path, "rb") as audio:
-            bot.send_voice(
-                chat_id,
-                audio,
-                caption="🔊 رد ODAI AI"
-            )
-
-    except Exception:
-        log.exception("TTS failed")
-        bot.send_message(
-            chat_id,
-            "تعذر إنشاء الرد الصوتي حاليًا."
-        )
-
-    finally:
-        try:
-            if os.path.exists(path):
-                os.remove(path)
-        except OSError:
-            pass
-
-
-# ==================================================
-# UPDATE CENTER
-# ==================================================
-
-def release_text():
-    output = [
-        f"🚀 {BOT_NAME}",
-        f"الإصدار الحالي: V{VERSION}",
-        ""
-    ]
-
-    for release in RELEASES:
-        output.append(
-            f"📦 V{release['version']} — {release['title']}"
-        )
-        output.append(f"الحالة: {release['status']}")
-
-        for feature in release["features"]:
-            output.append(f"• {feature}")
-
-        output.append("")
-
-    return "\n".join(output)
-
-
-def update_keyboard():
-    kb = types.InlineKeyboardMarkup()
-
-    kb.add(types.InlineKeyboardButton(
-        "⬇️ عرض تجربة التحديث",
-        callback_data="update:demo"
-    ))
-
-    kb.add(types.InlineKeyboardButton(
-        "📦 سجل الإصدارات",
-        callback_data="releases"
-    ))
-
-    return kb
-
-
-def show_update(chat_id):
-    caption = (
-        "🚀 ODAI AI V2\n"
-        f"الإصدار V{VERSION}\n\n"
-        "✨ أوضاع ذكاء اصطناعي متعددة\n"
-        "🎙️ نظام صوت\n"
-        "💻 أدوات برمجة\n"
-        "🧠 ذاكرة محادثات\n"
-        "🎨 تجربة واجهة جديدة\n\n"
-        "عداد 500 MB عرض توضيحي وليس تنزيلًا فعليًا."
-    )
-
-    if UPDATE_IMAGE_URL:
-        try:
-            bot.send_photo(
-                chat_id,
-                UPDATE_IMAGE_URL,
-                caption=caption,
-                reply_markup=update_keyboard()
-            )
-            return
-        except Exception:
-            log.exception("Update image failed")
-
-    bot.send_message(
-        chat_id,
-        caption,
-        reply_markup=update_keyboard()
-    )
-
-
-def run_update_demo(chat_id, message_id):
-    duration = 20
-
-    for step in range(duration + 1):
-        percent = int(step * 100 / duration)
-        amount = int(step * 500 / duration)
-
-        filled = percent // 5
-        bar = "█" * filled + "░" * (20 - filled)
-
-        text = (
-            "🔄 تجربة تحديث ODAI AI\n\n"
-            f"[{bar}]\n"
-            f"{percent}%\n"
-            f"{amount} / 500 MB\n\n"
-            "⚠️ عداد محاكاة فقط، لا يتم تنزيل بيانات فعلية."
-        )
-
-        try:
-            bot.edit_message_text(
-                text,
-                chat_id,
-                message_id
-            )
-        except Exception:
-            pass
-
-        time.sleep(1)
-
-    try:
-        bot.edit_message_text(
-            f"✅ انتهت تجربة العرض.\n"
-            f"الإصدار المثبت: V{VERSION}\n\n"
-            "التحديث البرمجي الحقيقي يحتاج نشر إصدار جديد على Render.",
-            chat_id,
-            message_id
-        )
-    except Exception:
-        pass
-
-
-# ==================================================
-# OWNER BROADCAST
-# ==================================================
-
-def broadcast(message):
-    if message.from_user.id != OWNER_ID:
-        return
-
-    content = (message.text or "").strip()
-
-    if not content:
-        bot.reply_to(message, "اكتب نص الإعلان.")
-        return
-
-    users = get_all_users()
-
-    status = bot.reply_to(
-        message,
-        f"⏳ جاري إرسال الإعلان إلى {len(users)} مستخدم..."
-    )
-
-    sent = 0
-    failed = 0
-
-    for uid in users:
-        try:
-            bot.send_message(uid, content[:4000])
-            sent += 1
-        except Exception:
-            failed += 1
-
-        time.sleep(0.05)
-
-    bot.edit_message_text(
-        f"✅ انتهى الإعلان\nتم: {sent}\nفشل: {failed}",
-        message.chat.id,
-        status.message_id
-    )
-
-
-# ==================================================
-# CALLBACKS
-# ==================================================
-
-@bot.callback_query_handler(func=lambda call: True)
-def callback_handler(call):
-    uid = call.from_user.id
-    data = call.data or ""
-
-    if data.startswith("owner:") and uid != OWNER_ID:
-        bot.answer_callback_query(
-            call.id,
-            "القائمة للمالك فقط.",
-            show_alert=True
-        )
-        return
-
-    bot.answer_callback_query(call.id)
-
-    if data.startswith("mode:"):
-        mode = data.split(":", 1)[1]
-
-        if mode in MODES:
-            set_user_value(uid, "mode", mode)
-
-            bot.send_message(
-                call.message.chat.id,
-                f"تم تشغيل {MODES[mode][0]}",
-                reply_markup=home_keyboard(uid)
-            )
-
-    elif data == "voice:on":
-        set_user_value(uid, "voice", 1)
-
-        bot.edit_message_text(
-            "🔊 تم تشغيل الرد الصوتي.",
-            call.message.chat.id,
-            call.message.message_id,
-            reply_markup=voice_keyboard(uid)
-        )
-
-    elif data == "voice:off":
-        set_user_value(uid, "voice", 0)
-
-        bot.edit_message_text(
-            "🔕 تم إيقاف الرد الصوتي.",
-            call.message.chat.id,
-            call.message.message_id,
-            reply_markup=voice_keyboard(uid)
-        )
-
-    elif data == "releases":
-        send_long(
-            call.message.chat.id,
-            release_text()
-        )
-
-    elif data == "update:demo":
-        msg = bot.send_message(
-            call.message.chat.id,
-            "بدء تجربة التحديث..."
-        )
-
-        threading.Thread(
-            target=run_update_demo,
-            args=(
-                call.message.chat.id,
-                msg.message_id
-            ),
-            daemon=True
-        ).start()
-
-    elif data == "owner:stats":
-        users, banned, messages = get_stats()
-
-        bot.send_message(
-            call.message.chat.id,
-            "📊 إحصائيات ODAI AI\n\n"
-            f"👥 المستخدمون: {users}\n"
-            f"🚫 المحظورون: {banned}\n"
-            f"💬 الرسائل: {messages}\n"
-            f"📦 الإصدار: {VERSION}"
-        )
-
-    elif data == "owner:users":
-        users, banned, messages = get_stats()
-
-        bot.send_message(
-            call.message.chat.id,
-            f"👥 المستخدمون: {users}\n"
-            f"🚫 المحظورون: {banned}\n\n"
-            "للحظر استخدم /ban USER_ID\n"
-            "لفك الحظر استخدم /unban USER_ID"
-        )
-
-    elif data == "owner:health":
-        bot.send_message(
-            call.message.chat.id,
-            f"🛠 النظام يعمل\n"
-            f"الإصدار: {VERSION}\n"
-            f"قاعدة البيانات: {DB_PATH}"
-        )
-
-    elif data == "owner:broadcast":
-        BROADCAST_WAITING.add(uid)
-
-        bot.send_message(
-            call.message.chat.id,
-            "📢 ابعت نص الإعلان الآن."
-        )
-
-
-# ==================================================
-# COMMANDS
-# ==================================================
-
-@bot.message_handler(commands=["start"])
-def start_command(message):
-    register_user(message.from_user)
-
-    bot.send_message(
-        message.chat.id,
-        "أهلاً بيك في ODAI AI V2 🚀\n\n"
-        "مساعدك الذكي للدراسة والبرمجة والكتابة والصوت.\n"
-        "اختار خدمة من القائمة أو ابعت رسالتك.",
-        reply_markup=home_keyboard(message.from_user.id)
-    )
-
-
-@bot.message_handler(commands=["version"])
-def version_command(message):
-    bot.reply_to(
-        message,
-        f"{BOT_NAME}\nالإصدار V{VERSION}"
-    )
-
-
-@bot.message_handler(commands=["owner"])
-def owner_command(message):
-    if message.from_user.id != OWNER_ID:
-        return
-
-    bot.send_message(
-        message.chat.id,
-        "👑 لوحة المالك",
-        reply_markup=owner_keyboard()
-    )
-
-
-@bot.message_handler(commands=["ban", "unban"])
-def ban_command(message):
-    if message.from_user.id != OWNER_ID:
-        return
-
-    parts = message.text.split()
-
-    if len(parts) != 2 or not parts[1].isdigit():
-        bot.reply_to(
-            message,
-            "استخدم /ban USER_ID أو /unban USER_ID"
-        )
-        return
-
-    target = int(parts[1])
-    should_block = message.text.startswith("/ban")
-
-    set_block(target, should_block)
-
-    bot.reply_to(
-        message,
-        "تم تنفيذ العملية."
-    )
-
-
-@bot.message_handler(commands=["save"])
-def save_command(message):
-    uid = message.from_user.id
-    items = get_history(uid)
-
-    last_answer = next(
-        (
-            item["content"]
-            for item in reversed(items)
-            if item["role"] == "assistant"
-        ),
-        None
-    )
-
-    if not last_answer:
-        bot.reply_to(
-            message,
-            "مفيش إجابة سابقة أحفظها."
-        )
-        return
-
-    save_favorite(uid, last_answer)
-
-    bot.reply_to(
-        message,
-        "⭐ تم حفظ آخر إجابة."
-    )
-
-
-@bot.message_handler(commands=["clear"])
-def clear_command(message):
-    clear_history(message.from_user.id)
-
-    bot.reply_to(
-        message,
-        "تم مسح سجل رسائلك المحفوظة في المحادثة."
-    )
-
-
-# ==================================================
-# TEXT HANDLER
-# ==================================================
-
-@bot.message_handler(content_types=["text"])
-def text_handler(message):
-    uid = message.from_user.id
-    text = (message.text or "").strip()
-
-    register_user(message.from_user)
-
-    if is_blocked(uid):
-        bot.reply_to(
-            message,
-            "حسابك موقوف عن استخدام البوت."
-        )
-        return
-
-    if uid in BROADCAST_WAITING:
-        BROADCAST_WAITING.discard(uid)
-
-        if uid == OWNER_ID:
-            broadcast(message)
-        return
-
-    if text == "🧠 محادثة جديدة":
-        clear_history(uid)
-
-        bot.send_message(
-            message.chat.id,
-            "بدأنا محادثة جديدة 🧠",
-            reply_markup=home_keyboard(uid)
-        )
-
-    elif text == "🎛️ أوضاع المساعد":
-        bot.send_message(
-            message.chat.id,
-            "اختار وضع المساعد:",
-            reply_markup=mode_keyboard()
-        )
-
-    elif text == "🎙️ مركز الصوت":
-        bot.send_message(
-            message.chat.id,
-            "إعدادات الرد الصوتي:",
-            reply_markup=voice_keyboard(uid)
-        )
-
-    elif text == "📚 سجل المحادثات":
-        items = get_history(uid)
-
-        if not items:
-            bot.send_message(
-                message.chat.id,
-                "لسه مفيش محادثات محفوظة."
-            )
-        else:
-            output = []
-
-            for item in items[-10:]:
-                label = (
-                    "أنت" if item["role"] == "user"
-                    else "ODAI AI"
-                )
-
-                output.append(
-                    f"{label}:\n{item['content'][:500]}"
-                )
-
-            send_long(
-                message.chat.id,
-                "\n\n".join(output)
-            )
-
-    elif text == "⭐ المحفوظات":
-        items = get_favorites(uid)
-
-        if not items:
-            bot.send_message(
-                message.chat.id,
-                "مفيش إجابات محفوظة.\nاستخدم /save بعد الإجابة."
-            )
-        else:
-            send_long(
-                message.chat.id,
-                "\n\n".join(
-                    f"⭐ {item}" for item in items
-                )
-            )
-
-    elif text == "🚀 تحديث البوت":
-        show_update(message.chat.id)
-
-    elif text == "ℹ️ عن ODAI AI":
-        bot.send_message(
-            message.chat.id,
-            f"🤖 {BOT_NAME}\n"
-            f"الإصدار V{VERSION}\n\n"
-            "مساعد ذكاء اصطناعي للمحادثة والبرمجة والدراسة "
-            "والكتابة والترجمة والصوت.",
-            reply_markup=home_keyboard(uid)
-        )
-
-    elif text == "👑 لوحة المالك":
-        if uid == OWNER_ID:
-            bot.send_message(
-                message.chat.id,
-                "👑 لوحة المالك",
-                reply_markup=owner_keyboard()
-            )
-
-    else:
-        answer_prompt(message, text)
-
-
-# ==================================================
-# VOICE HANDLER
-# ==================================================
-
-@bot.message_handler(content_types=["voice"])
-def voice_handler(message):
-    uid = message.from_user.id
-    register_user(message.from_user)
-
-    if is_blocked(uid):
-        bot.reply_to(
-            message,
-            "حسابك موقوف عن استخدام البوت."
-        )
-        return
-
-    status = bot.reply_to(
-        message,
-        "🎧 جاري تحويل الفويس إلى نص..."
-    )
-
-    path = os.path.join(
-        tempfile.gettempdir(),
-        f"odai_{uuid.uuid4().hex}.ogg"
-    )
-
-    try:
-        info = bot.get_file(message.voice.file_id)
-        audio = bot.download_file(info.file_path)
-
-        with open(path, "wb") as file:
-            file.write(audio)
-
-        prompt = transcribe_voice(path)
-
-        if not prompt:
-            bot.edit_message_text(
-                "مش قادر أفهم التسجيل.",
-                message.chat.id,
-                status.message_id
-            )
-            return
-
-        bot.edit_message_text(
-            f"📝 فهمت منك:\n{prompt}\n\n"
-            "⏳ جاري تجهيز الرد...",
-            message.chat.id,
-            status.message_id
-        )
-
-        answer_prompt(message, prompt)
-
-    except Exception:
-        log.exception("Voice handler error")
-
-        try:
-            bot.edit_message_text(
-                "⚠️ حصل خطأ في معالجة الفويس. جرب تاني.",
-                message.chat.id,
-                status.message_id
-            )
-        except Exception:
-            pass
-
-    finally:
-        try:
-            if os.path.exists(path):
-                os.remove(path)
-        except OSError:
-            pass
-
-
-# ==================================================
-# FLASK / RENDER
-# ==================================================
+# ---------------- HOME ----------------
 
 @app.route("/")
-def home():
+def index():
+    if get_user():
+        return redirect(url_for("chat"))
+
+    return render_page("index.html", "الرئيسية")
+
+
+# ---------------- REGISTER ----------------
+
+@app.route("/register", methods=["GET", "POST"])
+def register():
+
+    if get_user():
+        return redirect(url_for("chat"))
+
+    if request.method == "POST":
+
+        if not check_csrf():
+            flash("طلب غير صالح. حاول مرة أخرى.")
+            return redirect(url_for("register"))
+
+        username = request.form.get("username", "").strip()
+        email = request.form.get("email", "").strip().lower()
+        password = request.form.get("password", "")
+
+        if len(username) < 2 or len(username) > 32:
+            flash("اسم المستخدم لازم يكون من حرفين إلى 32 حرفًا.")
+
+        elif not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            flash("اكتب بريدًا إلكترونيًا صحيحًا.")
+
+        elif len(password) < 8:
+            flash("كلمة المرور لازم تكون 8 أحرف على الأقل.")
+
+        else:
+            try:
+                with get_db() as con:
+                    cursor = con.execute("""
+                        INSERT INTO users
+                        (username,email,password_hash,created_at)
+                        VALUES(?,?,?,?)
+                    """, (
+                        username,
+                        email,
+                        generate_password_hash(password),
+                        datetime.utcnow().isoformat()
+                    ))
+
+                    new_id = cursor.lastrowid
+
+                session.clear()
+                session["user_id"] = new_id
+                csrf_token()
+
+                return redirect(url_for("chat"))
+
+            except sqlite3.IntegrityError:
+                flash("البريد الإلكتروني مستخدم بالفعل.")
+
+    return render_page("register.html", "إنشاء حساب")
+
+
+# ---------------- LOGIN ----------------
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+
+    if get_user():
+        return redirect(url_for("chat"))
+
+    if request.method == "POST":
+
+        if not check_csrf():
+            flash("طلب غير صالح. حاول مرة أخرى.")
+            return redirect(url_for("login"))
+
+        email = request.form.get("email", "").strip().lower()
+        password = request.form.get("password", "")
+
+        with get_db() as con:
+            user = con.execute(
+                "SELECT * FROM users WHERE email=?",
+                (email,)
+            ).fetchone()
+
+        if user and check_password_hash(
+            user["password_hash"], password
+        ):
+            session.clear()
+            session["user_id"] = user["id"]
+            csrf_token()
+
+            return redirect(url_for("chat"))
+
+        flash("البريد الإلكتروني أو كلمة المرور غير صحيحة.")
+
+    return render_page("login.html", "تسجيل الدخول")
+
+
+# ---------------- LOGOUT ----------------
+
+@app.post("/logout")
+@login_required
+def logout():
+
+    if not check_csrf():
+        return "طلب غير صالح", 400
+
+    session.clear()
+    return redirect(url_for("index"))
+
+
+# ---------------- CHAT PAGE ----------------
+
+@app.route("/chat")
+@login_required
+def chat():
+
+    user = get_user()
+
+    with get_db() as con:
+        conversations = con.execute("""
+            SELECT id,title,created_at
+            FROM conversations
+            WHERE user_id=?
+            ORDER BY id DESC
+        """, (user["id"],)).fetchall()
+
+    return render_page(
+        "chat.html",
+        "المحادثة",
+        user=user,
+        conversations=conversations
+    )
+
+
+# ---------------- LOAD CONVERSATION ----------------
+
+@app.get("/api/conversations/<int:conversation_id>")
+@login_required
+def load_conversation(conversation_id):
+
+    user = get_user()
+
+    with get_db() as con:
+
+        conversation = con.execute("""
+            SELECT id,title
+            FROM conversations
+            WHERE id=? AND user_id=?
+        """, (conversation_id, user["id"])).fetchone()
+
+        if not conversation:
+            return jsonify(error="المحادثة غير موجودة."), 404
+
+        messages = con.execute("""
+            SELECT role,content
+            FROM messages
+            WHERE conversation_id=?
+            ORDER BY id
+        """, (conversation_id,)).fetchall()
+
     return jsonify({
-        "name": BOT_NAME,
-        "version": VERSION,
-        "status": "running"
+        "id": conversation["id"],
+        "title": conversation["title"],
+        "messages": [
+            {
+                "role": m["role"],
+                "content": m["content"]
+            }
+            for m in messages
+        ]
     })
 
 
-@app.route("/health")
+# ---------------- AI CHAT ----------------
+
+@app.post("/api/chat")
+@login_required
+def api_chat():
+
+    if not check_csrf():
+        return jsonify(error="طلب غير صالح."), 400
+
+    if not GROQ_API_KEY:
+        return jsonify(
+            error="لم يتم إعداد GROQ_API_KEY في إعدادات الموقع."
+        ), 503
+
+    payload = request.get_json(silent=True) or {}
+
+    message = str(payload.get("message", "")).strip()
+    conversation_id = payload.get("conversation_id")
+
+    if not message:
+        return jsonify(error="اكتب رسالتك أولًا."), 400
+
+    if len(message) > 12000:
+        return jsonify(error="الرسالة طويلة جدًا."), 400
+
+    user = get_user()
+
+    with get_db() as con:
+
+        if conversation_id:
+
+            conversation = con.execute("""
+                SELECT id,title
+                FROM conversations
+                WHERE id=? AND user_id=?
+            """, (conversation_id, user["id"])).fetchone()
+
+            if not conversation:
+                return jsonify(error="المحادثة غير موجودة."), 404
+
+        else:
+
+            title = message[:42]
+
+            if len(message) > 42:
+                title += "..."
+
+            cursor = con.execute("""
+                INSERT INTO conversations
+                (user_id,title,created_at)
+                VALUES(?,?,?)
+            """, (
+                user["id"],
+                title,
+                datetime.utcnow().isoformat()
+            ))
+
+            conversation_id = cursor.lastrowid
+
+        history = con.execute("""
+            SELECT role,content
+            FROM messages
+            WHERE conversation_id=?
+            ORDER BY id DESC
+            LIMIT 16
+        """, (conversation_id,)).fetchall()
+
+        history = list(reversed(history))
+
+        api_messages = [{
+            "role": "system",
+            "content": (
+                "أنت ODAI AI V2، مساعد ذكي مفيد وواضح. "
+                "تحدث بالعربية المصرية بشكل طبيعي عندما يكتب "
+                "المستخدم بالعربية، وبدّل اللغة حسب طلبه. "
+                "ساعد في التعلم والكتابة والبرمجة. "
+                "لا تدّع تنفيذ شيء لم تنفذه."
+            )
+        }]
+
+        for item in history:
+            api_messages.append({
+                "role": item["role"],
+                "content": item["content"]
+            })
+
+        api_messages.append({
+            "role": "user",
+            "content": message
+        })
+
+        try:
+
+            response = requests.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {GROQ_API_KEY}",
+                    "Content-Type": "application/json"
+                },
+                json={
+                    "model": GROQ_MODEL,
+                    "messages": api_messages,
+                    "temperature": 0.7,
+                    "max_tokens": 1800
+                },
+                timeout=60
+            )
+
+            if response.status_code >= 400:
+
+                detail = ""
+
+                try:
+                    detail = response.json().get(
+                        "error", {}
+                    ).get("message", "")
+                except Exception:
+                    pass
+
+                return jsonify(
+                    error=(
+                        "تعذر الاتصال بمزود الذكاء الاصطناعي. "
+                        + (detail[:200] or str(response.status_code))
+                    )
+                ), 502
+
+            result = response.json()
+
+            answer = result["choices"][0]["message"]["content"].strip()
+
+            con.execute("""
+                INSERT INTO messages
+                (conversation_id,role,content,created_at)
+                VALUES(?,?,?,?)
+            """, (
+                conversation_id,
+                "user",
+                message,
+                datetime.utcnow().isoformat()
+            ))
+
+            con.execute("""
+                INSERT INTO messages
+                (conversation_id,role,content,created_at)
+                VALUES(?,?,?,?)
+            """, (
+                conversation_id,
+                "assistant",
+                answer,
+                datetime.utcnow().isoformat()
+            ))
+
+        except requests.Timeout:
+            return jsonify(error="الرد اتأخر. جرّب مرة تانية."), 504
+
+        except requests.RequestException:
+            return jsonify(error="مشكلة في الاتصال. حاول مرة أخرى."), 502
+
+        except (KeyError, ValueError, TypeError):
+            return jsonify(error="وصل رد غير مفهوم من مزود الخدمة."), 502
+
+    return jsonify({
+        "answer": answer,
+        "conversation_id": conversation_id
+    })
+
+
+# ---------------- DELETE CONVERSATION ----------------
+
+@app.post("/api/delete-conversation/<int:conversation_id>")
+@login_required
+def delete_conversation(conversation_id):
+
+    if not check_csrf():
+        return jsonify(error="طلب غير صالح."), 400
+
+    user = get_user()
+
+    with get_db() as con:
+
+        exists = con.execute("""
+            SELECT id FROM conversations
+            WHERE id=? AND user_id=?
+        """, (conversation_id, user["id"])).fetchone()
+
+        if not exists:
+            return jsonify(error="المحادثة غير موجودة."), 404
+
+        con.execute(
+            "DELETE FROM messages WHERE conversation_id=?",
+            (conversation_id,)
+        )
+
+        con.execute(
+            "DELETE FROM conversations WHERE id=?",
+            (conversation_id,)
+        )
+
+    return jsonify(ok=True)
+
+
+# ---------------- OWNER PANEL ----------------
+
+@app.route("/owner")
+@login_required
+@owner_required
+def owner():
+
+    with get_db() as con:
+
+        user_count = con.execute(
+            "SELECT COUNT(*) AS n FROM users"
+        ).fetchone()["n"]
+
+        chat_count = con.execute(
+            "SELECT COUNT(*) AS n FROM conversations"
+        ).fetchone()["n"]
+
+        users = con.execute("""
+            SELECT id,username,email,created_at
+            FROM users
+            ORDER BY id DESC
+            LIMIT 100
+        """).fetchall()
+
+    return render_page(
+        "owner.html",
+        "لوحة المالك",
+        user_count=user_count,
+        chat_count=chat_count,
+        users=users
+    )
+
+
+# ---------------- HEALTH / VERSION ----------------
+
+@app.get("/health")
 def health():
     return jsonify({
         "status": "ok",
-        "version": VERSION,
-        "database": DB_PATH
+        "app": "ODAI AI V2"
     })
 
 
-@app.route("/version")
-def version_route():
+@app.get("/version")
+def version():
     return jsonify({
-        "version": VERSION
+        "name": "ODAI AI V2",
+        "version": "1.0.0",
+        "type": "web"
     })
 
 
-def run_flask():
-    app.run(
-        host="0.0.0.0",
-        port=PORT,
-        debug=False,
-        use_reloader=False
-    )
-
-
-# ==================================================
-# MAIN
-# ==================================================
-
-def main():
-    init_database()
-
-    log.info("Database ready: %s", DB_PATH)
-
-    threading.Thread(
-        target=run_flask,
-        daemon=True
-    ).start()
-
-    log.info(
-        "%s version %s starting",
-        BOT_NAME,
-        VERSION
-    )
-
-    bot.infinity_polling(
-        timeout=30,
-        long_polling_timeout=30,
-        skip_pending=True
-    )
-
+# ---------------- RUN ----------------
 
 if __name__ == "__main__":
-    main()
+    app.run(
+        host="0.0.0.0",
+        port=int(os.getenv("PORT", "10000")),
+        debug=False
+    )
